@@ -1,0 +1,11 @@
+version: '3.8'
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq-container-banco
+    ports:
+      - "5672:5672"   # Puerto para comunicación de aplicaciones
+      - "15672:15672" # Puerto para la consola web (user: guest, pass: guest)
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest

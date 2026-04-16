@@ -5,6 +5,12 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { BancoChileModule } from './banco-chile/banco-chile.module';
 import { RabbitMqModule } from './rabbit-mq/rabbit-mq.module';
+import { UsersModule } from './users/users.module';
+import { DataSourcesModule } from './data-sources/data-sources.module';
+import { CategoriesModule } from './categories/categories.module';
+import { TransactionsModule } from './transactions/transactions.module';
+import { AuthModule } from './auth/auth.module';
+import { AiService } from './ai/ai.service';
 
 @Module({
   imports: [
@@ -14,7 +20,7 @@ import { RabbitMqModule } from './rabbit-mq/rabbit-mq.module';
     TypeOrmModule.forRoot({
       type: 'postgres',
       host: process.env.DB_HOST,
-      port: parseInt(process.env.DB_PORT || '5432'),
+      port: Number(process.env.DB_PORT || '5432'),
       username: process.env.DB_USERNAME,
       password: process.env.DB_PASSWORD,
       database: process.env.DB_NAME,
@@ -29,8 +35,13 @@ import { RabbitMqModule } from './rabbit-mq/rabbit-mq.module';
     }),
     BancoChileModule,
     RabbitMqModule,
+    UsersModule,
+    DataSourcesModule,
+    CategoriesModule,
+    TransactionsModule,
+    AuthModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, AiService],
 })
 export class AppModule {}

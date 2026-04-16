@@ -3,6 +3,9 @@ import { ClientsModule, Transport } from '@nestjs/microservices';
 import { RabbitMqService } from './rabbit-mq.service';
 import { RabbitMqController } from './rabbit-mq.controller';
 
+const rabbitMqUrl = process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
+const rabbitMqQueue = process.env.RABBITMQ_QUEUE || 'cola-banco-chile';
+
 @Module({
   imports: [
     ClientsModule.register([
@@ -10,8 +13,8 @@ import { RabbitMqController } from './rabbit-mq.controller';
         name: 'RABBITMQ_SERVICE',
         transport: Transport.RMQ,
         options: {
-          urls: ['amqp://guest:guest@localhost:5672'],
-          queue: 'cola-banco-chile',
+          urls: [rabbitMqUrl],
+          queue: rabbitMqQueue,
           queueOptions: {
             durable: true,
           },

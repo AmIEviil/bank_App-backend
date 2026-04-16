@@ -63,7 +63,7 @@ export class BancoChileService {
         movimiento.fecha,
       );
       const amount = Number(movimiento.amount || 0);
-      const fecha = this.toDateOnly(this.parseFecha(rawFecha));
+      const fecha = this.parseFecha(rawFecha);
       const nombreComercio = movimiento.descripcion || 'SIN_DESCRIPCION';
       const tipoOperacion =
         amount >= 0 ? OperationType.INGRESO : OperationType.GASTO;
@@ -379,31 +379,93 @@ export class BancoChileService {
       return new Date('1970-01-01T00:00:00.000Z');
     }
 
-    const directDate = new Date(fechaInput);
-    if (!Number.isNaN(directDate.getTime())) {
-      return directDate;
-    }
+    const trimmed = fechaInput.trim();
 
-    const latinDateTimeMatch =
-      /^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(
-        fechaInput,
-      );
-    if (latinDateTimeMatch) {
-      const [, day, month, year, hour = '00', minute = '00', second = '00'] =
-        latinDateTimeMatch;
-
-      return new Date(
-        `${year}-${month}-${day}T${hour}:${minute}:${second}.000Z`,
-      );
-    }
-
-    return new Date('1970-01-01T00:00:00.000Z');
+    return (
+      this.parseLatinDateTime(trimmed) ||
+      this.parseIsoDateOnly(trimmed) ||
+      this.parseIsoLikeDate(trimmed) ||
+      new Date('1970-01-01T00:00:00.000Z')
+    );
   }
 
-  private toDateOnly(date: Date): Date {
+  private parseLatinDateTime(value: string): Date | null {
+    const latinSplitMatch =
+      /^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](.+))?$/i.exec(value);
+    if (!latinSplitMatch) {
+      return null;
+    }
+
+    const [, dayText, monthText, yearText, rawTimePart] = latinSplitMatch;
+    const { hour, minute, second } = this.parseTimePart(rawTimePart);
+
     return new Date(
-      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()),
+      `${yearText}-${monthText}-${dayText}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}-03:00`,
     );
+  }
+
+  private parseIsoDateOnly(value: string): Date | null {
+    const isoDateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!isoDateOnlyMatch) {
+      return null;
+    }
+
+    const [, yearText, monthText, dayText] = isoDateOnlyMatch;
+    return new Date(`${yearText}-${monthText}-${dayText}T00:00:00-03:00`);
+  }
+
+  private parseIsoLikeDate(value: string): Date | null {
+    const normalizedIsoLike = value
+      .replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})/, '$1T$2')
+      .replace(/([+-]\d{2})$/, '$1:00');
+
+    const directDate = new Date(normalizedIsoLike);
+    if (Number.isNaN(directDate.getTime())) {
+      return null;
+    }
+
+    return directDate;
+  }
+
+  private parseTimePart(rawTimePart?: string): {
+    hour: number;
+    minute: number;
+    second: number;
+  } {
+    if (!rawTimePart) {
+      return { hour: 0, minute: 0, second: 0 };
+    }
+
+    const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(
+      rawTimePart.trim(),
+    );
+    if (!timeMatch) {
+      return { hour: 0, minute: 0, second: 0 };
+    }
+
+    const [, hourText, minuteText, secondText, meridiem] = timeMatch;
+    return {
+      hour: this.parseHourWithMeridiem(Number(hourText ?? '0'), meridiem),
+      minute: Number(minuteText ?? '0'),
+      second: Number(secondText ?? '0'),
+    };
+  }
+
+  private parseHourWithMeridiem(hour: number, meridiem?: string): number {
+    if (!meridiem) {
+      return hour;
+    }
+
+    const isPm = meridiem.toLowerCase() === 'pm';
+    if (isPm && hour < 12) {
+      return hour + 12;
+    }
+
+    if (!isPm && hour === 12) {
+      return 0;
+    }
+
+    return hour;
   }
 
   private resolveRawFecha(

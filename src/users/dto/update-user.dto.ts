@@ -3,6 +3,8 @@ export class UpdateUserDto {
   apellido?: string;
   email?: string;
   rut?: string;
+  rutPendiente?: boolean;
+  googleSub?: string | null;
   password?: string;
   refreshToken?: string | null;
   resetPasswordToken?: string | null;

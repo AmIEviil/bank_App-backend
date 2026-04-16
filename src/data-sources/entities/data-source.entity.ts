@@ -58,4 +58,7 @@ export class DataSource {
     default: () => 'CURRENT_TIMESTAMP',
   })
   updatedAt!: Date;
+
+  @Column({ name: 'gmail_history_id', type: 'varchar', length: 30, nullable: true })
+  gmailHistoryId?: string | null;
 }

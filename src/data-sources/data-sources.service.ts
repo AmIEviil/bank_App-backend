@@ -9,6 +9,8 @@ import { DataSource } from './entities/data-source.entity';
 import { User } from 'src/users/entities/user.entity';
 import { CreateDataSourceDto } from './dto/create-data-source.dto';
 import { UpdateDataSourceDto } from './dto/update-data-source.dto';
+import { DataSourceType } from 'src/common/enums/data-source-type.enum';
+import { DataSourceStatus } from 'src/common/enums/data-source-status.enum';
 
 @Injectable()
 export class DataSourcesService {
@@ -102,5 +104,48 @@ export class DataSourcesService {
     const dataSource = await this.findOne(id);
     await this.dataSourcesRepository.remove(dataSource);
     return { deleted: true };
+  }
+
+  findGmailByUserId(
+    userId: number,
+    includeOAuthToken = false,
+  ): Promise<DataSource | null> {
+    const query = this.dataSourcesRepository
+      .createQueryBuilder('dataSource')
+      .leftJoinAndSelect('dataSource.usuario', 'usuario')
+      .where('dataSource.tipo = :tipo', { tipo: DataSourceType.GMAIL })
+      .andWhere('usuario.id = :userId', { userId });
+
+    if (includeOAuthToken) {
+      query.addSelect('dataSource.oauthToken');
+    }
+
+    return query.getOne();
+  }
+
+  findActiveGmailSourcesWithToken(): Promise<DataSource[]> {
+    return this.dataSourcesRepository
+      .createQueryBuilder('dataSource')
+      .addSelect('dataSource.oauthToken')
+      .leftJoinAndSelect('dataSource.usuario', 'usuario')
+      .where('dataSource.tipo = :tipo', { tipo: DataSourceType.GMAIL })
+      .andWhere('dataSource.estado = :estado', { estado: DataSourceStatus.ACTIVO })
+      .andWhere('dataSource.oauthToken IS NOT NULL')
+      .getMany();
+  }
+
+  findGmailSourceByEmail(email: string): Promise<DataSource | null> {
+    return this.dataSourcesRepository
+      .createQueryBuilder('dataSource')
+      .addSelect('dataSource.oauthToken')
+      .leftJoinAndSelect('dataSource.usuario', 'usuario')
+      .where('dataSource.tipo = :tipo', { tipo: DataSourceType.GMAIL })
+      .andWhere('dataSource.estado = :estado', { estado: DataSourceStatus.ACTIVO })
+      .andWhere('dataSource.identificador = :email', { email })
+      .getOne();
+  }
+
+  async updateGmailHistoryId(id: number, historyId: string): Promise<void> {
+    await this.dataSourcesRepository.update(id, { gmailHistoryId: historyId });
   }
 }

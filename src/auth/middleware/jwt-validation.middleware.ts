@@ -103,6 +103,8 @@ export class JwtValidationMiddleware implements NestMiddleware {
     const publicRoutes = [
       '/api/auth/login',
       '/api/auth/register',
+      '/api/auth/google/url',
+      '/api/auth/google/exchange',
       '/api/auth/forgot-password',
       '/api/auth/reset-password',
       '/api/banco-chile/save-data',

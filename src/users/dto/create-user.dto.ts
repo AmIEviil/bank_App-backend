@@ -4,5 +4,7 @@ export class CreateUserDto {
   email!: string;
   rut!: string;
   password!: string;
+  rutPendiente?: boolean;
+  googleSub?: string | null;
   refreshToken?: string;
 }

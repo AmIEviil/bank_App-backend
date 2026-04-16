@@ -54,6 +54,15 @@ export interface CreditCardOverview {
   recentPayments: CreditCardRecentPayment[];
 }
 
+interface CreditCardProjectionContext {
+  scope: CreditCardScope;
+  currency: CreditCardCurrency;
+  statementType: string;
+  currentMonth: string;
+  cargo: number;
+  isPayment: boolean;
+}
+
 @Injectable()
 export class TransactionsService {
   constructor(
@@ -402,10 +411,14 @@ export class TransactionsService {
       projectionMap,
       rawData,
       transaction,
-      scope,
-      currency,
-      cargo,
-      isPayment,
+      {
+        scope,
+        currency,
+        statementType,
+        currentMonth,
+        cargo,
+        isPayment,
+      },
     );
   }
 
@@ -620,18 +633,82 @@ export class TransactionsService {
   }
 
   private parseDateFlex(value: string): Date {
-    const direct = new Date(value);
-    if (!Number.isNaN(direct.getTime())) {
-      return direct;
+    const trimmed = value.trim();
+
+    return (
+      this.parseLatinDateTime(trimmed) ||
+      this.parseIsoLikeDate(trimmed) ||
+      new Date('1970-01-01T00:00:00.000Z')
+    );
+  }
+
+  private parseLatinDateTime(value: string): Date | null {
+    const latinSplitMatch =
+      /^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](.+))?$/i.exec(value);
+    if (!latinSplitMatch) {
+      return null;
     }
 
-    const latin = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
-    if (latin) {
-      const [, day, month, year] = latin;
-      return new Date(`${year}-${month}-${day}T00:00:00.000Z`);
+    const [, day, month, year, rawTimePart] = latinSplitMatch;
+    const { hour, minute, second } = this.parseTimePart(rawTimePart);
+
+    return new Date(
+      `${year}-${month}-${day}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}-03:00`,
+    );
+  }
+
+  private parseIsoLikeDate(value: string): Date | null {
+    const normalizedIsoLike = value
+      .replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})/, '$1T$2')
+      .replace(/([+-]\d{2})$/, '$1:00');
+
+    const direct = new Date(normalizedIsoLike);
+    if (Number.isNaN(direct.getTime())) {
+      return null;
     }
 
-    return new Date('1970-01-01T00:00:00.000Z');
+    return direct;
+  }
+
+  private parseTimePart(rawTimePart?: string): {
+    hour: number;
+    minute: number;
+    second: number;
+  } {
+    if (!rawTimePart) {
+      return { hour: 0, minute: 0, second: 0 };
+    }
+
+    const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(
+      rawTimePart.trim(),
+    );
+    if (!timeMatch) {
+      return { hour: 0, minute: 0, second: 0 };
+    }
+
+    const [, hourText, minuteText, secondText, meridiem] = timeMatch;
+    return {
+      hour: this.parseHourWithMeridiem(Number(hourText ?? '0'), meridiem),
+      minute: Number(minuteText ?? '0'),
+      second: Number(secondText ?? '0'),
+    };
+  }
+
+  private parseHourWithMeridiem(hour: number, meridiem?: string): number {
+    if (!meridiem) {
+      return hour;
+    }
+
+    const isPm = meridiem.toLowerCase() === 'pm';
+    if (isPm && hour < 12) {
+      return hour + 12;
+    }
+
+    if (!isPm && hour === 12) {
+      return 0;
+    }
+
+    return hour;
   }
 
   private toMonthKeyUtc(date: Date): string {
@@ -776,11 +853,17 @@ export class TransactionsService {
     projectionMap: Map<string, CreditCardProjectionItem>,
     rawData: Record<string, unknown>,
     transaction: Transaction,
-    scope: CreditCardScope,
-    currency: CreditCardCurrency,
-    cargo: number,
-    isPayment: boolean,
+    context: CreditCardProjectionContext,
   ): void {
+    const {
+      scope,
+      currency,
+      statementType,
+      currentMonth,
+      cargo,
+      isPayment,
+    } = context;
+
     if (isPayment || cargo <= 0) {
       return;
     }
@@ -795,14 +878,30 @@ export class TransactionsService {
       this.toPositiveNumber(rawData.valorCuota) ||
       (installments.total > 0 ? cargo / installments.total : cargo);
 
+    if (valuePerInstallment <= 0) {
+      return;
+    }
+
     const baseDate = this.parseDateFlex(
       this.toStringValue(rawData.fechaFacturacion) ||
         this.toStringValue(rawData.fechaCompra) ||
         transaction.fecha.toISOString(),
     );
 
-    for (let offset = 1; offset <= remainingInstallments; offset += 1) {
+    const isNoFacturado = statementType === 'no_facturados';
+    const startOffset = isNoFacturado ? 0 : 1;
+    const installmentsToProject = isNoFacturado
+      ? remainingInstallments + 1
+      : remainingInstallments;
+
+    for (let offset = startOffset; offset < startOffset + installmentsToProject; offset += 1) {
       const targetMonth = this.toMonthKeyUtc(this.addMonthsUtc(baseDate, offset));
+
+      // Keep only current/future projection buckets.
+      if (targetMonth < currentMonth) {
+        continue;
+      }
+
       const key = `${targetMonth}|${scope}|${currency}`;
       const existing = projectionMap.get(key);
 

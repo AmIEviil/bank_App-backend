@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { BancoChileModule } from './banco-chile/banco-chile.module';
@@ -11,12 +12,14 @@ import { CategoriesModule } from './categories/categories.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { AuthModule } from './auth/auth.module';
 import { AiService } from './ai/ai.service';
+import { GmailSyncModule } from './gmail-sync/gmail-sync.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRoot({
       type: 'postgres',
       host: process.env.DB_HOST,
@@ -40,6 +43,7 @@ import { AiService } from './ai/ai.service';
     CategoriesModule,
     TransactionsModule,
     AuthModule,
+    GmailSyncModule,
   ],
   controllers: [AppController],
   providers: [AppService, AiService],

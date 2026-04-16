@@ -11,6 +11,7 @@ import { Transaction } from 'src/transactions/entities/transaction.entity';
 @Entity('users')
 @Unique('uq_users_email', ['email'])
 @Unique('uq_users_rut', ['rut'])
+@Unique('uq_users_google_sub', ['googleSub'])
 export class User {
   @PrimaryGeneratedColumn()
   id!: number;
@@ -26,6 +27,23 @@ export class User {
 
   @Column({ type: 'varchar', length: 12, unique: true })
   rut!: string;
+
+  @Column({
+    name: 'rut_pendiente',
+    type: 'boolean',
+    default: false,
+  })
+  rutPendiente!: boolean;
+
+  @Column({
+    name: 'google_sub',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+    unique: true,
+    select: false,
+  })
+  googleSub?: string | null;
 
   @Column({ type: 'varchar', length: 255, select: false })
   password!: string;

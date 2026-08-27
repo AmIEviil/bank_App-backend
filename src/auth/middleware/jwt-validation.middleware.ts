@@ -119,9 +119,7 @@ export class JwtValidationMiddleware implements NestMiddleware {
       );
 
     const routeToRegex = (route: string) => {
-      const r = route
-        .replaceAll(/\/+$/g, '')
-        .replaceAll(/:[^/]+/g, '[^/]+');
+      const r = route.replaceAll(/\/+$/g, '').replaceAll(/:[^/]+/g, '[^/]+');
       return new RegExp(`^${r}(?:/)?$`);
     };
 
@@ -135,4 +133,3 @@ export class JwtValidationMiddleware implements NestMiddleware {
     return systemRoutes.some((route) => path.startsWith(route));
   }
 }
-

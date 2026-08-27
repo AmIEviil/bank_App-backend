@@ -34,7 +34,10 @@ const resolveFecha = (mov: Record<string, unknown>): string => {
     return mov.date;
   }
 
-  if (typeof mov.fechaCompra === 'string' && mov.fechaCompra.trim().length > 0) {
+  if (
+    typeof mov.fechaCompra === 'string' &&
+    mov.fechaCompra.trim().length > 0
+  ) {
     return mov.fechaCompra;
   }
 
@@ -49,15 +52,24 @@ const resolveFecha = (mov: Record<string, unknown>): string => {
 };
 
 const resolveDescripcion = (mov: Record<string, unknown>): string => {
-  if (typeof mov.descripcion === 'string' && mov.descripcion.trim().length > 0) {
+  if (
+    typeof mov.descripcion === 'string' &&
+    mov.descripcion.trim().length > 0
+  ) {
     return mov.descripcion;
   }
 
-  if (typeof mov.description === 'string' && mov.description.trim().length > 0) {
+  if (
+    typeof mov.description === 'string' &&
+    mov.description.trim().length > 0
+  ) {
     return mov.description;
   }
 
-  if (typeof mov.nombreComercio === 'string' && mov.nombreComercio.trim().length > 0) {
+  if (
+    typeof mov.nombreComercio === 'string' &&
+    mov.nombreComercio.trim().length > 0
+  ) {
     return mov.nombreComercio;
   }
 

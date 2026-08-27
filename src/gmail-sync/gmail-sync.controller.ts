@@ -54,7 +54,10 @@ export class GmailSyncController {
     try {
       const decoded = Buffer.from(body.message.data, 'base64').toString('utf8');
       const { emailAddress, historyId } = JSON.parse(decoded) as GmailPushData;
-      await this.gmailSyncService.processHistoryUpdate(emailAddress, String(historyId));
+      await this.gmailSyncService.processHistoryUpdate(
+        emailAddress,
+        String(historyId),
+      );
     } catch (err) {
       this.logger.error('Error procesando push de Pub/Sub', err);
     }

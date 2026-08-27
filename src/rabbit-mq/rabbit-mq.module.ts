@@ -4,7 +4,8 @@ import { RabbitMqService } from './rabbit-mq.service';
 import { RabbitMqController } from './rabbit-mq.controller';
 import { RabbitMqSetupService } from './rabbit-mq-setup.service';
 
-const rabbitMqUrl = process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
+const rabbitMqUrl =
+  process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
 const rabbitMqQueue = process.env.RABBITMQ_QUEUE || 'cola-banco-chile';
 
 @Module({

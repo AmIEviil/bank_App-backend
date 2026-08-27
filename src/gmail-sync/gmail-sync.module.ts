@@ -5,6 +5,7 @@ import { DataSourcesModule } from 'src/data-sources/data-sources.module';
 import { Transaction } from 'src/transactions/entities/transaction.entity';
 import { GmailSyncService } from './gmail-sync.service';
 import { GmailSyncController } from './gmail-sync.controller';
+import { NotificacionesGateway } from 'src/websockets/notificaciones.gateway';
 
 @Module({
   imports: [
@@ -12,7 +13,7 @@ import { GmailSyncController } from './gmail-sync.controller';
     DataSourcesModule,
   ],
   controllers: [GmailSyncController],
-  providers: [GmailSyncService],
+  providers: [GmailSyncService, NotificacionesGateway],
   exports: [GmailSyncService],
 })
 export class GmailSyncModule {}

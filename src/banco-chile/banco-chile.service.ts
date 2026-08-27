@@ -65,8 +65,19 @@ export class BancoChileService {
       const amount = Number(movimiento.amount || 0);
       const fecha = this.parseFecha(rawFecha);
       const nombreComercio = movimiento.descripcion || 'SIN_DESCRIPCION';
-      const tipoOperacion =
-        amount >= 0 ? OperationType.INGRESO : OperationType.GASTO;
+
+      // Priorizamos el tipo de operación enviado por el crawler si existe.
+      // Mapeamos 'ABONO' -> 'INGRESO' para mantener compatibilidad con el enum OperationType.
+      let tipoOperacion: OperationType;
+      if (movimiento.tipo_operacion === 'ABONO') {
+        tipoOperacion = OperationType.INGRESO;
+      } else if (movimiento.tipo_operacion === 'GASTO') {
+        tipoOperacion = OperationType.GASTO;
+      } else {
+        tipoOperacion =
+          amount >= 0 ? OperationType.INGRESO : OperationType.GASTO;
+      }
+
       const monto = Math.abs(amount).toFixed(2);
       const fingerprint = this.buildCrawlerFingerprint(
         normalizedRut,
@@ -390,8 +401,9 @@ export class BancoChileService {
   }
 
   private parseLatinDateTime(value: string): Date | null {
-    const latinSplitMatch =
-      /^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](.+))?$/i.exec(value);
+    const latinSplitMatch = /^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](.+))?$/i.exec(
+      value,
+    );
     if (!latinSplitMatch) {
       return null;
     }

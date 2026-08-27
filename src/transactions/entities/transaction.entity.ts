@@ -56,9 +56,20 @@ export class Transaction {
   @Column({ name: 'raw_data', type: 'jsonb', nullable: true })
   rawData?: Record<string, unknown> | null;
 
-  @Column({ name: 'created_at', type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
+  @Column({ name: 'comentarios', type: 'text', nullable: true })
+  comentarios?: string | null;
+
+  @Column({
+    name: 'created_at',
+    type: 'timestamptz',
+    default: () => 'CURRENT_TIMESTAMP',
+  })
   createdAt!: Date;
 
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'CURRENT_TIMESTAMP' })
+  @Column({
+    name: 'updated_at',
+    type: 'timestamptz',
+    default: () => 'CURRENT_TIMESTAMP',
+  })
   updatedAt!: Date;
 }

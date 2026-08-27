@@ -7,6 +7,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -27,6 +28,11 @@ interface AuthenticatedRequest {
 export class TransactionsController {
   constructor(private readonly transactionsService: TransactionsService) {}
 
+  @Post('bulk-categorize-ai')
+  bulkCategorizeWithAi() {
+    return this.transactionsService.bulkCategorizeWithAi();
+  }
+
   @Post()
   create(@Body() dto: CreateTransactionDto) {
     return this.transactionsService.create(dto);
@@ -43,23 +49,52 @@ export class TransactionsController {
   }
 
   @Get('me/metrics')
-  getMetricsForCurrentUser(@Req() request: AuthenticatedRequest) {
-    return this.transactionsService.getMetricsByAuthUser(request.user);
+  getMetricsForCurrentUser(
+    @Req() request: AuthenticatedRequest,
+    @Query('month') month?: string,
+  ) {
+    return this.transactionsService.getMetricsByAuthUser(request.user, month);
   }
 
   @Get('me/resumen')
-  getResumenForCurrentUser(@Req() request: AuthenticatedRequest) {
-    return this.transactionsService.getResumenByAuthUser(request.user);
+  getResumenForCurrentUser(
+    @Req() request: AuthenticatedRequest,
+    @Query('month') month?: string,
+  ) {
+    return this.transactionsService.getResumenByAuthUser(request.user, month);
   }
 
   @Get('me/credit-card/overview')
   getCreditCardOverviewForCurrentUser(@Req() request: AuthenticatedRequest) {
-    return this.transactionsService.getCreditCardOverviewByAuthUser(request.user);
+    return this.transactionsService.getCreditCardOverviewByAuthUser(
+      request.user,
+    );
+  }
+
+  @Get('me/credit-card/projection')
+  getCreditCardProjectionForCurrentUser(
+    @Req() request: AuthenticatedRequest,
+    @Query('months') months?: string,
+  ) {
+    return this.transactionsService.getCreditCardProjectionByAuthUser(
+      request.user,
+      months ? Number(months) : undefined,
+    );
+  }
+
+  @Get('uncategorized')
+  findUncategorized() {
+    return this.transactionsService.findUncategorized();
   }
 
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.transactionsService.findOne(id);
+  }
+
+  @Patch(':id/categorize-ai')
+  categorizeWithAi(@Param('id', ParseIntPipe) id: number) {
+    return this.transactionsService.categorizeWithAi(id);
   }
 
   @Patch(':id')

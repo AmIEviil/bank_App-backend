@@ -11,6 +11,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DataSourceStatus } from 'src/common/enums/data-source-status.enum';
 import { DataSourceType } from 'src/common/enums/data-source-type.enum';
 import { DataSourcesService } from 'src/data-sources/data-sources.service';
+import { GmailSyncService } from 'src/gmail-sync/gmail-sync.service';
 import type { JwtUserPayload } from 'src/security/guards/jwt-auth.guard';
 import type { User } from 'src/users/entities/user.entity';
 import { UsersService } from 'src/users/users.service';
@@ -62,10 +63,17 @@ export class AuthService {
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
     private readonly dataSourcesService: DataSourcesService,
+    private readonly gmailSyncService: GmailSyncService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResponse> {
-    if (!dto.email || !dto.password || !dto.nombre || !dto.apellido || !dto.rut) {
+    if (
+      !dto.email ||
+      !dto.password ||
+      !dto.nombre ||
+      !dto.apellido ||
+      !dto.rut
+    ) {
       throw new BadRequestException('Faltan campos obligatorios de registro.');
     }
 
@@ -145,9 +153,12 @@ export class AuthService {
   }
 
   async exchangeGoogleCode(code: string): Promise<AuthResponse> {
-    const { googleUser, refreshToken } = await this.fetchGoogleUserInfoByCode(code);
+    const { googleUser, refreshToken } =
+      await this.fetchGoogleUserInfoByCode(code);
 
-    const existingByGoogleSub = await this.usersService.findByGoogleSub(googleUser.sub);
+    const existingByGoogleSub = await this.usersService.findByGoogleSub(
+      googleUser.sub,
+    );
     if (existingByGoogleSub) {
       await this.upsertGmailDataSource(
         existingByGoogleSub,
@@ -173,14 +184,20 @@ export class AuthService {
             googleSub: googleUser.sub,
           });
 
-      await this.upsertGmailDataSource(linkedUser, googleUser.email, refreshToken);
+      await this.upsertGmailDataSource(
+        linkedUser,
+        googleUser.email,
+        refreshToken,
+      );
 
       return this.buildAuthResponse(linkedUser, true);
     }
 
     const { nombre, apellido } = this.resolveGoogleNames(googleUser);
     const pseudoRut = await this.generateUniquePseudoRut(googleUser.sub);
-    const generatedPasswordHash = await hashPassword(randomBytes(32).toString('hex'));
+    const generatedPasswordHash = await hashPassword(
+      randomBytes(32).toString('hex'),
+    );
 
     const createdUser = await this.usersService.create({
       nombre,
@@ -192,7 +209,11 @@ export class AuthService {
       googleSub: googleUser.sub,
     });
 
-    await this.upsertGmailDataSource(createdUser, googleUser.email, refreshToken);
+    await this.upsertGmailDataSource(
+      createdUser,
+      googleUser.email,
+      refreshToken,
+    );
 
     return this.buildAuthResponse(createdUser, true);
   }
@@ -202,17 +223,19 @@ export class AuthService {
     code: string,
   ): Promise<AuthResponse> {
     const currentUser = await this.resolveAuthenticatedUser(authUser);
-    const currentUserWithSecurity = await this.usersService.findByEmailWithPassword(
-      currentUser.email,
-    );
+    const currentUserWithSecurity =
+      await this.usersService.findByEmailWithPassword(currentUser.email);
 
     if (!currentUserWithSecurity) {
       throw new NotFoundException('No fue posible resolver tu cuenta actual.');
     }
 
-    const { googleUser, refreshToken } = await this.fetchGoogleUserInfoByCode(code);
+    const { googleUser, refreshToken } =
+      await this.fetchGoogleUserInfoByCode(code);
 
-    const linkedByGoogleSub = await this.usersService.findByGoogleSub(googleUser.sub);
+    const linkedByGoogleSub = await this.usersService.findByGoogleSub(
+      googleUser.sub,
+    );
     if (linkedByGoogleSub && linkedByGoogleSub.id !== currentUser.id) {
       throw new ConflictException(
         'Esta cuenta de Google ya esta vinculada a otro usuario.',
@@ -250,7 +273,11 @@ export class AuthService {
       googleSub: googleUser.sub,
     });
 
-    await this.upsertGmailDataSource(updatedUser, googleUser.email, refreshToken);
+    await this.upsertGmailDataSource(
+      updatedUser,
+      googleUser.email,
+      refreshToken,
+    );
 
     return this.buildAuthResponse(updatedUser, true);
   }
@@ -260,7 +287,9 @@ export class AuthService {
     rut: string,
   ): Promise<AuthResponse> {
     if (!rut?.trim()) {
-      throw new BadRequestException('El RUT es obligatorio para completar el perfil.');
+      throw new BadRequestException(
+        'El RUT es obligatorio para completar el perfil.',
+      );
     }
 
     const currentUser = await this.resolveAuthenticatedUser(authUser);
@@ -271,7 +300,9 @@ export class AuthService {
 
     const existingByRut = await this.usersService.findByRut(rut);
     if (existingByRut && existingByRut.id !== currentUser.id) {
-      throw new ConflictException('El RUT ya esta registrado por otro usuario.');
+      throw new ConflictException(
+        'El RUT ya esta registrado por otro usuario.',
+      );
     }
 
     const updatedUser = await this.usersService.update(currentUser.id, {
@@ -331,7 +362,9 @@ export class AuthService {
       );
     }
 
-    const user = await this.usersService.findByResetPasswordToken(dto.token.trim());
+    const user = await this.usersService.findByResetPasswordToken(
+      dto.token.trim(),
+    );
 
     if (!user) {
       throw new NotFoundException('Token de reseteo no valido.');
@@ -360,11 +393,20 @@ export class AuthService {
   private buildAuthResponse(
     user: Pick<
       User,
-      'id' | 'nombre' | 'apellido' | 'email' | 'rut' | 'rutPendiente' | 'googleSub'
+      | 'id'
+      | 'nombre'
+      | 'apellido'
+      | 'email'
+      | 'rut'
+      | 'rutPendiente'
+      | 'googleSub'
     >,
     googleLinkedHint?: boolean,
   ): AuthResponse {
-    const accessToken = this.jwtService.sign({ sub: user.id, email: user.email });
+    const accessToken = this.jwtService.sign({
+      sub: user.id,
+      email: user.email,
+    });
 
     return {
       accessToken,
@@ -444,7 +486,9 @@ export class AuthService {
       }
     }
 
-    throw new ConflictException('No fue posible generar un RUT unico para OAuth.');
+    throw new ConflictException(
+      'No fue posible generar un RUT unico para OAuth.',
+    );
   }
 
   private calculateRutDv(body: number): string {
@@ -498,7 +542,8 @@ export class AuthService {
       );
     }
 
-    const tokenData = (await tokenResponse.json()) as Partial<GoogleTokenResponse>;
+    const tokenData =
+      (await tokenResponse.json()) as Partial<GoogleTokenResponse>;
     if (!tokenData.access_token) {
       throw new UnauthorizedException(
         'Google no devolvio un access token valido.',
@@ -520,9 +565,12 @@ export class AuthService {
       );
     }
 
-    const googleUser = (await userInfoResponse.json()) as Partial<GoogleUserInfoResponse>;
+    const googleUser =
+      (await userInfoResponse.json()) as Partial<GoogleUserInfoResponse>;
     if (!googleUser.email || !googleUser.sub) {
-      throw new UnauthorizedException('Google no devolvio datos de usuario validos.');
+      throw new UnauthorizedException(
+        'Google no devolvio datos de usuario validos.',
+      );
     }
 
     if (googleUser.email_verified === false) {
@@ -547,7 +595,10 @@ export class AuthService {
     gmailEmail: string,
     refreshToken?: string,
   ): Promise<void> {
-    const existing = await this.dataSourcesService.findGmailByUserId(user.id, true);
+    const existing = await this.dataSourcesService.findGmailByUserId(
+      user.id,
+      true,
+    );
     const normalizedEmail = gmailEmail.toLowerCase().trim();
     const normalizedToken = refreshToken?.trim();
 
@@ -556,37 +607,51 @@ export class AuthService {
         return;
       }
 
-      await this.dataSourcesService.create({
+      const created = await this.dataSourcesService.create({
         usuarioId: user.id,
         tipo: DataSourceType.GMAIL,
         identificador: normalizedEmail,
         oauthToken: normalizedToken,
         estado: DataSourceStatus.ACTIVO,
       });
+
+      // Disparar setup inicial en background
+      this.gmailSyncService.setupGmailSourceAsync(created.id);
       return;
     }
 
     const hasIdentifierChange = existing.identificador !== normalizedEmail;
-    const hasTokenChange = Boolean(normalizedToken && existing.oauthToken !== normalizedToken);
+    const hasTokenChange = Boolean(
+      normalizedToken && existing.oauthToken !== normalizedToken,
+    );
     const shouldActivate = existing.estado !== DataSourceStatus.ACTIVO;
 
     if (!hasIdentifierChange && !hasTokenChange && !shouldActivate) {
       return;
     }
 
-    await this.dataSourcesService.update(existing.id, {
+    const updated = await this.dataSourcesService.update(existing.id, {
       identificador: normalizedEmail,
       oauthToken: normalizedToken ?? existing.oauthToken ?? null,
       estado: DataSourceStatus.ACTIVO,
     });
+
+    // Disparar setup inicial en background (si hay token nuevo o se reactiva)
+    if (normalizedToken || shouldActivate) {
+      this.gmailSyncService.setupGmailSourceAsync(updated.id);
+    }
   }
 
   private resolveAuthenticatedUser(authUser: AuthenticatedUser): Promise<User> {
     return this.usersService.resolveByAuthIdentity(authUser);
   }
 
-  private async resolveGoogleLinkedFlag(user: Pick<User, 'email'>): Promise<boolean> {
-    const withSecurity = await this.usersService.findByEmailWithPassword(user.email);
+  private async resolveGoogleLinkedFlag(
+    user: Pick<User, 'email'>,
+  ): Promise<boolean> {
+    const withSecurity = await this.usersService.findByEmailWithPassword(
+      user.email,
+    );
     return Boolean(withSecurity?.googleSub);
   }
 }

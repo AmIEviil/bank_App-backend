@@ -28,7 +28,9 @@ export class RabbitMqSetupService implements OnApplicationBootstrap {
       if (conn) {
         try {
           await conn.close();
-        } catch { /* ignore */ }
+        } catch {
+          /* ignore */
+        }
       }
     }
   }

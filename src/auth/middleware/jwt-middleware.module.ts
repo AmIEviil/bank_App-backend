@@ -33,8 +33,6 @@ const jwtExpiresInSeconds = Number(
 })
 export class JwtMiddlewareModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer
-      .apply(JwtValidationMiddleware)
-      .forRoutes('*'); // Apply to all routes
+    consumer.apply(JwtValidationMiddleware).forRoutes('*'); // Apply to all routes
   }
 }

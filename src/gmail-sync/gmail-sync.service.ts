@@ -11,13 +11,15 @@ import { OperationType } from 'src/common/enums/operation-type.enum';
 import { DataSourcesService } from 'src/data-sources/data-sources.service';
 import { DataSource } from 'src/data-sources/entities/data-source.entity';
 import { Transaction } from 'src/transactions/entities/transaction.entity';
+import { NotificacionesGateway } from 'src/websockets/notificaciones.gateway';
 
 type ParserId =
   | 'credit-card-purchase'
   | 'account-charge'
   | 'transfer-sent-mercadolibre'
   | 'credit-line-payment'
-  | 'third-party-transfer';
+  | 'third-party-transfer'
+  | 'incoming-transfer';
 
 interface ParsedMovement {
   parserId: ParserId;
@@ -46,12 +48,67 @@ export class GmailSyncService {
     private readonly transactionRepository: Repository<Transaction>,
     @InjectRepository(Category)
     private readonly categoryRepository: Repository<Category>,
+    private readonly notificaciones: NotificacionesGateway,
   ) {}
+
+  async setupGmailSourceAsync(sourceId: number): Promise<void> {
+    // Ejecutamos en background
+    setImmediate(async () => {
+      try {
+        const dataSource = await this.dataSourcesService.findOne(sourceId);
+        const refreshToken = this.extractRefreshToken(dataSource.oauthToken);
+        if (!refreshToken) return;
+
+        this.logger.log(
+          `Iniciando setup inicial para DataSource Gmail ${sourceId}`,
+        );
+
+        // 1. Intentar configurar Watch
+        if (
+          (process.env.GMAIL_PUSH_ENABLED || 'false').toLowerCase() === 'true'
+        ) {
+          try {
+            await this.watchGmailSource(dataSource);
+          } catch (err) {
+            this.logger.error(
+              `Error configurando watch inicial para DataSource ${sourceId}`,
+              err,
+            );
+          }
+        }
+
+        // 2. Sincronización Inicial
+        const categories = await this.categoryRepository.find();
+        const stats = await this.syncGmailSource(
+          dataSource.id,
+          refreshToken,
+          categories,
+        );
+
+        // 3. Notificar via WebSocket
+        this.notificaciones.notificarGmailSyncTerminado(
+          dataSource.usuario.id,
+          stats,
+        );
+
+        this.logger.log(
+          `Setup inicial finalizado para DataSource ${sourceId}. Stats: ${JSON.stringify(stats)}`,
+        );
+      } catch (err) {
+        this.logger.error(
+          `Error crítico en setup inicial de Gmail para DataSource ${sourceId}`,
+          err,
+        );
+      }
+    });
+  }
 
   async watchGmailSource(dataSource: DataSource): Promise<void> {
     const topic = process.env.GMAIL_PUBSUB_TOPIC;
     if (!topic) {
-      this.logger.warn('GMAIL_PUBSUB_TOPIC no configurado. Push notifications desactivadas.');
+      this.logger.warn(
+        'GMAIL_PUBSUB_TOPIC no configurado. Push notifications desactivadas.',
+      );
       return;
     }
 
@@ -78,14 +135,19 @@ export class GmailSyncService {
   // Gmail watch expira a los 7 días — se renueva cada 6 días.
   @Cron('0 0 */6 * *')
   async renewAllWatches(): Promise<void> {
-    if ((process.env.GMAIL_PUSH_ENABLED || 'false').toLowerCase() !== 'true') return;
+    if ((process.env.GMAIL_PUSH_ENABLED || 'false').toLowerCase() !== 'true')
+      return;
 
-    const sources = await this.dataSourcesService.findActiveGmailSourcesWithToken();
+    const sources =
+      await this.dataSourcesService.findActiveGmailSourcesWithToken();
     for (const source of sources) {
       try {
         await this.watchGmailSource(source);
       } catch (err) {
-        this.logger.error(`Error renovando watch para DataSource ${source.id}`, err);
+        this.logger.error(
+          `Error renovando watch para DataSource ${source.id}`,
+          err,
+        );
       }
     }
   }
@@ -96,7 +158,10 @@ export class GmailSyncService {
     gmailClient: gmail_v1.Gmail,
     categories: Category[],
   ): Promise<boolean> {
-    const alreadySaved = await this.existsByGmailMessageId(dataSource.id, messageId);
+    const alreadySaved = await this.existsByGmailMessageId(
+      dataSource.id,
+      messageId,
+    );
     if (alreadySaved) return false;
 
     const detail = await gmailClient.users.messages.get({
@@ -107,20 +172,35 @@ export class GmailSyncService {
 
     const rawMessage = detail.data;
     const subject = this.getHeader(rawMessage.payload?.headers, 'Subject');
-    const combinedText = this.extractMessageText(rawMessage.payload, rawMessage.snippet);
+    const combinedText = this.extractMessageText(
+      rawMessage.payload,
+      rawMessage.snippet,
+    );
     const fallbackDate = this.resolveInternalDate(rawMessage.internalDate);
     const parsed = this.parseMovement(subject, combinedText, fallbackDate);
 
     if (!parsed) return false;
 
     const category = this.matchCategory(parsed, subject, categories);
-    return this.saveMovementIfNotDuplicated(dataSource, rawMessage, subject, parsed, category);
+    return this.saveMovementIfNotDuplicated(
+      dataSource,
+      rawMessage,
+      subject,
+      parsed,
+      category,
+    );
   }
 
-  async processHistoryUpdate(emailAddress: string, historyId: string): Promise<void> {
-    const dataSource = await this.dataSourcesService.findGmailSourceByEmail(emailAddress);
+  async processHistoryUpdate(
+    emailAddress: string,
+    historyId: string,
+  ): Promise<void> {
+    const dataSource =
+      await this.dataSourcesService.findGmailSourceByEmail(emailAddress);
     if (!dataSource) {
-      this.logger.warn(`No se encontró DataSource GMAIL activo para ${emailAddress}`);
+      this.logger.warn(
+        `No se encontró DataSource GMAIL activo para ${emailAddress}`,
+      );
       return;
     }
 
@@ -134,7 +214,10 @@ export class GmailSyncService {
       );
       const categories = await this.categoryRepository.find();
       await this.syncGmailSource(dataSource.id, refreshToken, categories);
-      await this.dataSourcesService.updateGmailHistoryId(dataSource.id, historyId);
+      await this.dataSourcesService.updateGmailHistoryId(
+        dataSource.id,
+        historyId,
+      );
       return;
     }
 
@@ -167,7 +250,10 @@ export class GmailSyncService {
     }
 
     const latestHistoryId = historyResponse.data.historyId ?? historyId;
-    await this.dataSourcesService.updateGmailHistoryId(dataSource.id, latestHistoryId);
+    await this.dataSourcesService.updateGmailHistoryId(
+      dataSource.id,
+      latestHistoryId,
+    );
     this.logger.log(
       `Push procesado para ${emailAddress}: ${stored} movimientos nuevos. historyId → ${latestHistoryId}`,
     );
@@ -471,12 +557,57 @@ export class GmailSyncService {
       return creditLinePayment;
     }
 
+    const incomingTransfer = this.parseIncomingTransfer(
+      text,
+      normalized,
+      parserBySubject,
+      fallbackDate,
+    );
+    if (incomingTransfer) {
+      return incomingTransfer;
+    }
+
     return this.parseThirdPartyTransfer(
       text,
       normalized,
       parserBySubject,
       fallbackDate,
     );
+  }
+
+  private parseIncomingTransfer(
+    text: string,
+    normalized: string,
+    parserBySubject: ParserId | null,
+    fallbackDate: Date,
+  ): ParsedMovement | null {
+    const isIncoming =
+      normalized.includes('transferencia de terceros') ||
+      normalized.includes('recibiste una transferencia');
+
+    if (!isIncoming) {
+      return null;
+    }
+
+    const amountRegex = /Monto\s+\$\s*([\d.,]+)/i;
+    const amountMatch = amountRegex.exec(text);
+    const amount = amountMatch ? this.parseAmount(amountMatch[1]) : null;
+    if (amount === null) {
+      return null;
+    }
+
+    const senderRegex = /Nombre\s+y\s+Apellido\s+([^\n\r]+)/i;
+    const sender = senderRegex.exec(text)?.[1]?.trim();
+
+    return {
+      parserId: 'incoming-transfer',
+      amount,
+      merchant: sender
+        ? `Transferencia de ${this.normalizeMerchantName(sender)}`
+        : 'Transferencia recibida',
+      date: fallbackDate,
+      operationType: OperationType.INGRESO,
+    };
   }
 
   private parsePurchaseOrAccountCharge(

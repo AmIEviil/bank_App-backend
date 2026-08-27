@@ -9,4 +9,5 @@ export class UpdateTransactionDto {
   tipoOperacion?: OperationType;
   categoriaId?: number | null;
   rawData?: Record<string, unknown> | null;
+  comentarios?: string | null;
 }

@@ -14,4 +14,22 @@ export class NotificacionesGateway {
       mensaje: mensaje,
     });
   }
+
+  notificarMfaChallenge(userId: number, sessionId: string) {
+    this.server.emit(`mfa-challenge-${userId}`, { sessionId });
+  }
+
+  notificarReservasGuardadas(userId: number, resumen: string) {
+    this.server.emit(`reservas-guardadas-${userId}`, {
+      status: 'success',
+      mensaje: resumen,
+    });
+  }
+
+  notificarGmailSyncTerminado(userId: number, stats: any) {
+    this.server.emit(`gmail-sync-finished-${userId}`, {
+      status: 'success',
+      stats,
+    });
+  }
 }

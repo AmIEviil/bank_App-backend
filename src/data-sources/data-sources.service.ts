@@ -75,7 +75,9 @@ export class DataSourcesService {
       });
 
       if (!user) {
-        throw new NotFoundException(`Usuario con id ${dto.usuarioId} no existe.`);
+        throw new NotFoundException(
+          `Usuario con id ${dto.usuarioId} no existe.`,
+        );
       }
 
       dataSource.usuario = user;
@@ -106,6 +108,13 @@ export class DataSourcesService {
     return { deleted: true };
   }
 
+  findByUserId(userId: number): Promise<DataSource[]> {
+    return this.dataSourcesRepository.find({
+      where: { usuario: { id: userId } },
+      order: { tipo: 'ASC', id: 'ASC' },
+    });
+  }
+
   findGmailByUserId(
     userId: number,
     includeOAuthToken = false,
@@ -129,7 +138,9 @@ export class DataSourcesService {
       .addSelect('dataSource.oauthToken')
       .leftJoinAndSelect('dataSource.usuario', 'usuario')
       .where('dataSource.tipo = :tipo', { tipo: DataSourceType.GMAIL })
-      .andWhere('dataSource.estado = :estado', { estado: DataSourceStatus.ACTIVO })
+      .andWhere('dataSource.estado = :estado', {
+        estado: DataSourceStatus.ACTIVO,
+      })
       .andWhere('dataSource.oauthToken IS NOT NULL')
       .getMany();
   }
@@ -140,7 +151,9 @@ export class DataSourcesService {
       .addSelect('dataSource.oauthToken')
       .leftJoinAndSelect('dataSource.usuario', 'usuario')
       .where('dataSource.tipo = :tipo', { tipo: DataSourceType.GMAIL })
-      .andWhere('dataSource.estado = :estado', { estado: DataSourceStatus.ACTIVO })
+      .andWhere('dataSource.estado = :estado', {
+        estado: DataSourceStatus.ACTIVO,
+      })
       .andWhere('dataSource.identificador = :email', { email })
       .getOne();
   }

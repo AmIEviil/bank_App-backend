@@ -11,8 +11,13 @@ import { DataSourcesModule } from './data-sources/data-sources.module';
 import { CategoriesModule } from './categories/categories.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { AuthModule } from './auth/auth.module';
-import { AiService } from './ai/ai.service';
+import { AiModule } from './ai/ai.module';
 import { GmailSyncModule } from './gmail-sync/gmail-sync.module';
+import { MercadoPagoModule } from './mercado-pago/mercado-pago.module';
+import { TarjetasModule } from './tarjetas/tarjetas.module';
+import { HogarModule } from './hogar/hogar.module';
+import { CargosProgramadosModule } from './cargos-programados/cargos-programados.module';
+import { IndicadoresModule } from './indicadores/indicadores.module';
 
 @Module({
   imports: [
@@ -43,9 +48,15 @@ import { GmailSyncModule } from './gmail-sync/gmail-sync.module';
     CategoriesModule,
     TransactionsModule,
     AuthModule,
+    AiModule,
     GmailSyncModule,
+    MercadoPagoModule,
+    TarjetasModule,
+    HogarModule,
+    CargosProgramadosModule,
+    IndicadoresModule,
   ],
   controllers: [AppController],
-  providers: [AppService, AiService],
+  providers: [AppService],
 })
 export class AppModule {}

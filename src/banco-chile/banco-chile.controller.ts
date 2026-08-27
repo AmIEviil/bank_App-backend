@@ -27,7 +27,6 @@ export class BancoChileController {
       interface?: string;
     },
   ): Promise<{ token: string }> {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const { rut, movimientos, sourceType } = body;
     const token = await this.bancoChileService.saveData(
       rut,
@@ -48,7 +47,9 @@ export class BancoChileController {
   ): Promise<FormattedBancoChile> {
     const data = await this.bancoChileService.getData(rut, sourceType);
     if (!data) {
-      throw new NotFoundException(`No se encontraron datos para el RUT: ${rut}`);
+      throw new NotFoundException(
+        `No se encontraron datos para el RUT: ${rut}`,
+      );
     }
     return data;
   }

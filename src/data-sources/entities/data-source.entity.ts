@@ -59,6 +59,11 @@ export class DataSource {
   })
   updatedAt!: Date;
 
-  @Column({ name: 'gmail_history_id', type: 'varchar', length: 30, nullable: true })
+  @Column({
+    name: 'gmail_history_id',
+    type: 'varchar',
+    length: 30,
+    nullable: true,
+  })
   gmailHistoryId?: string | null;
 }

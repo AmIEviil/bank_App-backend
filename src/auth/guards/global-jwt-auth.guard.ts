@@ -14,10 +14,10 @@ export class GlobalJwtAuthGuard extends JwtAuthGuard {
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const isPublic = this.localReflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const isPublic = this.localReflector.getAllAndOverride<boolean>(
+      IS_PUBLIC_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
     if (isPublic) {
       return true;
@@ -26,4 +26,3 @@ export class GlobalJwtAuthGuard extends JwtAuthGuard {
     return super.canActivate(context);
   }
 }
-

@@ -24,8 +24,16 @@ export class UsersService {
   ) {}
 
   async create(dto: CreateUserDto): Promise<User> {
-    if (!dto.email || !dto.password || !dto.nombre || !dto.apellido || !dto.rut) {
-      throw new BadRequestException('Datos obligatorios de usuario incompletos.');
+    if (
+      !dto.email ||
+      !dto.password ||
+      !dto.nombre ||
+      !dto.apellido ||
+      !dto.rut
+    ) {
+      throw new BadRequestException(
+        'Datos obligatorios de usuario incompletos.',
+      );
     }
 
     const normalizedRut = normalizeRut(dto.rut);
@@ -132,7 +140,9 @@ export class UsersService {
       }
     }
 
-    throw new NotFoundException('No fue posible resolver el usuario autenticado.');
+    throw new NotFoundException(
+      'No fue posible resolver el usuario autenticado.',
+    );
   }
 
   async update(id: number, dto: UpdateUserDto): Promise<User> {

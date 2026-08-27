@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 
 @Injectable()
 export class JwtAuthGuard extends SecurityJwtAuthGuard {
-	constructor(jwtService: JwtService) {
-		super(jwtService);
-	}
+  constructor(jwtService: JwtService) {
+    super(jwtService);
+  }
 }

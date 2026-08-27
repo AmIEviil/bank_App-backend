@@ -2,9 +2,10 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, IsNull, Not } from 'typeorm';
 import { Transaction } from './entities/transaction.entity';
 import { User } from 'src/users/entities/user.entity';
 import { DataSource } from 'src/data-sources/entities/data-source.entity';
@@ -15,56 +16,52 @@ import { OperationType } from 'src/common/enums/operation-type.enum';
 import { JwtUserPayload } from 'src/security/guards/jwt-auth.guard';
 import { DataSourceType } from 'src/common/enums/data-source-type.enum';
 
-type CreditCardScope = 'nacional' | 'internacional';
-type CreditCardCurrency = 'CLP' | 'USD';
+import {
+  CreditCardProjectionService,
+  DEFAULT_PROJECTION_HORIZON,
+} from './credit-card/credit-card-projection.service';
+import type {
+  CreditCardCurrency,
+  CreditCardOverview,
+  CreditCardProjectionContext,
+  CreditCardProjectionResponse,
+  CreditCardProjectionItem,
+  CreditCardRecentPayment,
+  CreditCardScope,
+  CreditCardScopeSummary,
+} from './credit-card/credit-card.types';
+import {
+  addMonthsUtc,
+  parseDateFlex,
+  parseInstallments,
+  resolveCargoAmount,
+  resolveCreditCurrency,
+  resolveCreditScope,
+  resolveIsPayment,
+  resolveMovementMonth,
+  resolvePaymentAmount,
+  toMonthKeyUtc,
+  toPositiveNumber,
+  toRawDataRecord,
+  toStringValue,
+} from './credit-card/credit-card.utils';
 
-export interface CreditCardScopeSummary {
-  scope: CreditCardScope;
-  currency: CreditCardCurrency;
-  billedCurrentMonth: number;
-  paymentsCurrentMonth: number;
-  pendingNoFacturado: number;
-  netBilledCurrentMonth: number;
-  billingDate: string;
-  payUntil: string;
-  minimumPayment: number;
-}
+export type {
+  CreditCardCurrency,
+  CreditCardOverview,
+  CreditCardProjectionResponse,
+  CreditCardProjectionItem,
+  CreditCardRecentPayment,
+  CreditCardScope,
+  CreditCardScopeSummary,
+};
 
-export interface CreditCardProjectionItem {
-  month: string;
-  scope: CreditCardScope;
-  currency: CreditCardCurrency;
-  projectedCharge: number;
-}
-
-export interface CreditCardRecentPayment {
-  id: number;
-  fecha: string;
-  descripcion: string;
-  montoPago: number;
-  currency: CreditCardCurrency;
-  scope: CreditCardScope;
-  statementType: string;
-}
-
-export interface CreditCardOverview {
-  currentMonth: string;
-  summaries: CreditCardScopeSummary[];
-  projections: CreditCardProjectionItem[];
-  recentPayments: CreditCardRecentPayment[];
-}
-
-interface CreditCardProjectionContext {
-  scope: CreditCardScope;
-  currency: CreditCardCurrency;
-  statementType: string;
-  currentMonth: string;
-  cargo: number;
-  isPayment: boolean;
-}
+import { AiService } from '../ai/ai.service';
 
 @Injectable()
 export class TransactionsService {
+  private readonly logger = new Logger(TransactionsService.name);
+
   constructor(
     @InjectRepository(Transaction)
     private readonly transactionsRepository: Repository<Transaction>,
@@ -74,7 +71,138 @@ export class TransactionsService {
     private readonly dataSourcesRepository: Repository<DataSource>,
     @InjectRepository(Category)
     private readonly categoriesRepository: Repository<Category>,
+    private readonly aiService: AiService,
+    private readonly projectionService: CreditCardProjectionService,
   ) {}
+
+  async getCreditCardProjectionByAuthUser(
+    authUser: JwtUserPayload & { id?: number },
+    months?: number,
+  ): Promise<CreditCardProjectionResponse> {
+    const usuarioId = await this.resolveUserIdFromAuth(authUser);
+    return this.projectionService.getProjectionForUser(
+      usuarioId,
+      months ?? DEFAULT_PROJECTION_HORIZON,
+    );
+  }
+
+  async categorizeWithAi(id: number): Promise<Transaction> {
+    const transaction = await this.findOne(id);
+    const categories = await this.categoriesRepository.find();
+    const categoryNames = categories.map((c) => c.nombre);
+
+    const result = await this.aiService.categorizarMovimiento(
+      transaction.nombreComercio,
+      categoryNames,
+    );
+
+    this.logger.debug(
+      `Resultado de categorización AI para transacción ${id}: ${JSON.stringify(result)}`,
+    );
+
+    if (result.nombre && result.nombre !== 'Sin Categorizar') {
+      let category = categories.find((c) => c.nombre === result.nombre);
+
+      if (!category) {
+        this.logger.debug(`Creando nueva categoría: ${result.nombre}`);
+        category = await this.categoriesRepository.save({
+          nombre: result.nombre,
+          colorHex: result.colorHex,
+          palabrasClave: result.palabrasClave,
+        });
+      } else if (
+        result.palabrasClave.length > 0 &&
+        (!category.palabrasClave || category.palabrasClave.length === 0)
+      ) {
+        this.logger.debug(
+          `Actualizando palabras clave para categoría existente: ${category.nombre}`,
+        );
+        category.palabrasClave = result.palabrasClave;
+        category = await this.categoriesRepository.save(category);
+      }
+
+      transaction.categoria = category;
+      return this.transactionsRepository.save(transaction);
+    }
+
+    return transaction;
+  }
+
+  async bulkCategorizeWithAi(): Promise<{ processed: number; errors: number }> {
+    const transactions = await this.transactionsRepository.find({
+      where: { categoria: IsNull() },
+      select: { id: true, nombreComercio: true },
+    });
+
+    if (transactions.length === 0) {
+      return { processed: 0, errors: 0 };
+    }
+
+    const categories = await this.categoriesRepository.find();
+    const categoryNames = categories.map((c) => c.nombre);
+
+    const movementsToProcess = transactions.map((t) => ({
+      id: t.id,
+      descripcion: t.nombreComercio,
+    }));
+
+    this.logger.log(
+      `Iniciando categorización masiva optimizada para ${transactions.length} transacciones.`,
+    );
+
+    const batchResults = await this.aiService.categorizarLoteMovimientos(
+      movementsToProcess,
+      categoryNames,
+    );
+
+    let processed = 0;
+    let errors = 0;
+
+    const categoriesMap = new Map<string, Category>();
+    categories.forEach((c) => categoriesMap.set(c.nombre, c));
+
+    for (const result of batchResults) {
+      try {
+        const transaction = transactions.find((t) => t.id === result.id);
+        if (!transaction) continue;
+
+        let category = categoriesMap.get(result.nombre);
+
+        if (!category) {
+          this.logger.debug(
+            `Creando nueva categoría desde lote: ${result.nombre}`,
+          );
+          category = await this.categoriesRepository.save({
+            nombre: result.nombre,
+            colorHex: result.colorHex,
+            palabrasClave: result.palabrasClave,
+          });
+          categoriesMap.set(category.nombre, category);
+        }
+
+        await this.transactionsRepository.update(transaction.id, {
+          categoria: { id: category.id } as any,
+        });
+        processed++;
+      } catch (error) {
+        this.logger.error(
+          `Error procesando resultado de lote para ID ${result.id}:`,
+          error,
+        );
+        errors++;
+      }
+    }
+
+    const missingCount = transactions.length - batchResults.length;
+    if (missingCount > 0) {
+      errors += missingCount;
+      this.logger.warn(
+        `${missingCount} transacciones no fueron devueltas por la IA.`,
+      );
+    }
+
+    return { processed, errors };
+  }
 
   async create(dto: CreateTransactionDto): Promise<Transaction> {
     if (
@@ -85,7 +213,9 @@ export class TransactionsService {
       dto.monto === undefined ||
       !dto.tipoOperacion
     ) {
-      throw new BadRequestException('Faltan datos obligatorios para la transacción.');
+      throw new BadRequestException(
+        'Faltan datos obligatorios para la transacción.',
+      );
     }
 
     const [usuario, fuente] = await Promise.all([
@@ -108,7 +238,9 @@ export class TransactionsService {
       });
 
       if (!categoria) {
-        throw new NotFoundException(`Categoría con id ${dto.categoriaId} no existe.`);
+        throw new NotFoundException(
+          `Categoría con id ${dto.categoriaId} no existe.`,
+        );
       }
     }
 
@@ -122,11 +254,41 @@ export class TransactionsService {
       tipoOperacion: dto.tipoOperacion,
       rawData: dto.rawData,
     });
-    return this.transactionsRepository.save(transaction);
+
+    const savedTransaction =
+      await this.transactionsRepository.save(transaction);
+
+    // Si no tiene categoría, intentar categorizar con IA automáticamente
+    if (!categoria) {
+      try {
+        return await this.categorizeWithAi(savedTransaction.id);
+      } catch (error) {
+        this.logger.error(
+          `Error en categorización automática IA para transacción ${savedTransaction.id}:`,
+          error,
+        );
+      }
+    }
+
+    return savedTransaction;
   }
 
   findAll(): Promise<Transaction[]> {
     return this.transactionsRepository.find({
+      relations: {
+        usuario: true,
+        fuente: true,
+        categoria: true,
+      },
+      order: { fecha: 'DESC', id: 'DESC' },
+    });
+  }
+
+  findUncategorized(): Promise<Transaction[]> {
+    return this.transactionsRepository.find({
+      where: {
+        categoria: IsNull(),
+      },
       relations: {
         usuario: true,
         fuente: true,
@@ -150,6 +312,34 @@ export class TransactionsService {
     });
   }
 
+  private findAllByUserExcludingTC(
+    usuarioId: number,
+    month?: string,
+  ): Promise<Transaction[]> {
+    const query = this.transactionsRepository
+      .createQueryBuilder('transaction')
+      .leftJoinAndSelect('transaction.fuente', 'fuente')
+      .leftJoinAndSelect('transaction.categoria', 'categoria')
+      .where('transaction.usuario_id = :usuarioId', { usuarioId })
+      .andWhere('fuente.tipo != :tcType', {
+        tcType: DataSourceType.BANCO_CHILE_TC,
+      })
+      .orderBy('transaction.fecha', 'DESC')
+      .addOrderBy('transaction.id', 'DESC');
+
+    if (month) {
+      // month format: YYYY-MM
+      const [year, m] = month.split('-').map(Number);
+      const startDate = new Date(Date.UTC(year, m - 1, 1));
+      const endDate = new Date(Date.UTC(year, m, 1));
+
+      query.andWhere('transaction.fecha >= :startDate', { startDate });
+      query.andWhere('transaction.fecha < :endDate', { endDate });
+    }
+
+    return query.getMany();
+  }
+
   async findAllByAuthUser(
     authUser: JwtUserPayload & { id?: number },
   ): Promise<Transaction[]> {
@@ -157,7 +347,10 @@ export class TransactionsService {
     return this.findAllByUser(usuarioId);
   }
 
-  async getMetricsByUser(usuarioId: number): Promise<{
+  async getMetricsByUser(
+    usuarioId: number,
+    month?: string,
+  ): Promise<{
     totalIngresos: number;
     totalGastos: number;
     balance: number;
@@ -165,7 +358,7 @@ export class TransactionsService {
     ticketPromedio: number;
     gastoMensualPromedio: number;
   }> {
-    const transactions = await this.findAllByUser(usuarioId);
+    const transactions = await this.findAllByUserExcludingTC(usuarioId, month);
 
     let totalIngresos = 0;
     let totalGastos = 0;
@@ -207,7 +400,9 @@ export class TransactionsService {
       cantidadMovimientos: transactions.length,
       ticketPromedio:
         transactions.length > 0
-          ? Number(((totalIngresos + totalGastos) / transactions.length).toFixed(2))
+          ? Number(
+              ((totalIngresos + totalGastos) / transactions.length).toFixed(2),
+            )
           : 0,
       gastoMensualPromedio: Number(gastoMensualPromedio.toFixed(2)),
     };
@@ -215,6 +410,7 @@ export class TransactionsService {
 
   async getMetricsByAuthUser(
     authUser: JwtUserPayload & { id?: number },
+    month?: string,
   ): Promise<{
     totalIngresos: number;
     totalGastos: number;
@@ -224,10 +420,13 @@ export class TransactionsService {
     gastoMensualPromedio: number;
   }> {
     const usuarioId = await this.resolveUserIdFromAuth(authUser);
-    return this.getMetricsByUser(usuarioId);
+    return this.getMetricsByUser(usuarioId, month);
   }
 
-  async getResumenByUser(usuarioId: number): Promise<{
+  async getResumenByUser(
+    usuarioId: number,
+    month?: string,
+  ): Promise<{
     byCategory: Array<{ label: string; amount: number }>;
     bySource: Array<{ label: string; amount: number }>;
     recent: Array<{
@@ -240,7 +439,7 @@ export class TransactionsService {
       fuente: string;
     }>;
   }> {
-    const transactions = await this.findAllByUser(usuarioId);
+    const transactions = await this.findAllByUserExcludingTC(usuarioId, month);
 
     const categoryMap = new Map<string, number>();
     const sourceMap = new Map<string, number>();
@@ -248,9 +447,13 @@ export class TransactionsService {
     for (const transaction of transactions) {
       const amount = Number(transaction.monto);
       const categoryLabel = transaction.categoria?.nombre || 'Sin categoria';
-      const sourceLabel = transaction.fuente?.identificador || 'Fuente desconocida';
+      const sourceLabel =
+        transaction.fuente?.identificador || 'Fuente desconocida';
 
-      categoryMap.set(categoryLabel, (categoryMap.get(categoryLabel) || 0) + amount);
+      categoryMap.set(
+        categoryLabel,
+        (categoryMap.get(categoryLabel) || 0) + amount,
+      );
       sourceMap.set(sourceLabel, (sourceMap.get(sourceLabel) || 0) + amount);
     }
 
@@ -283,6 +486,7 @@ export class TransactionsService {
 
   async getResumenByAuthUser(
     authUser: JwtUserPayload & { id?: number },
+    month?: string,
   ): Promise<{
     byCategory: Array<{ label: string; amount: number }>;
     bySource: Array<{ label: string; amount: number }>;
@@ -297,7 +501,7 @@ export class TransactionsService {
     }>;
   }> {
     const usuarioId = await this.resolveUserIdFromAuth(authUser);
-    return this.getResumenByUser(usuarioId);
+    return this.getResumenByUser(usuarioId, month);
   }
 
   async getCreditCardOverviewByAuthUser(
@@ -307,7 +511,9 @@ export class TransactionsService {
     return this.getCreditCardOverviewByUser(usuarioId);
   }
 
-  async getCreditCardOverviewByUser(usuarioId: number): Promise<CreditCardOverview> {
+  async getCreditCardOverviewByUser(
+    usuarioId: number,
+  ): Promise<CreditCardOverview> {
     const transactions = await this.transactionsRepository.find({
       where: {
         usuario: { id: usuarioId },
@@ -322,7 +528,7 @@ export class TransactionsService {
       },
     });
 
-    const currentMonth = this.toMonthKeyUtc(new Date());
+    const currentMonth = toMonthKeyUtc(new Date());
     const summaryMap = new Map<string, CreditCardScopeSummary>();
     const projectionMap = new Map<string, CreditCardProjectionItem>();
     const recentPayments: CreditCardRecentPayment[] = [];
@@ -348,7 +554,11 @@ export class TransactionsService {
         ),
         minimumPayment: Number(item.minimumPayment.toFixed(2)),
       }))
-      .sort((a, b) => a.scope.localeCompare(b.scope) || a.currency.localeCompare(b.currency));
+      .sort(
+        (a, b) =>
+          a.scope.localeCompare(b.scope) ||
+          a.currency.localeCompare(b.currency),
+      );
 
     const projections = Array.from(projectionMap.values())
       .map((item) => ({
@@ -372,20 +582,20 @@ export class TransactionsService {
     projectionMap: Map<string, CreditCardProjectionItem>,
     recentPayments: CreditCardRecentPayment[],
   ): void {
-    const rawData = this.toRawDataRecord(transaction.rawData);
-    const scope = this.resolveCreditScope(rawData.scope);
+    const rawData = toRawDataRecord(transaction.rawData);
+    const scope = resolveCreditScope(rawData.scope);
     const statementType =
       typeof rawData.statementType === 'string'
         ? rawData.statementType.toLowerCase()
         : '';
 
-    const cargo = this.resolveCargoAmount(rawData, transaction);
-    const payment = this.resolvePaymentAmount(rawData, transaction);
-    const isPayment = this.resolveIsPayment(rawData, cargo, payment);
-    const currency = this.resolveCreditCurrency(rawData, scope, isPayment);
+    const cargo = resolveCargoAmount(rawData, transaction);
+    const payment = resolvePaymentAmount(rawData, transaction);
+    const isPayment = resolveIsPayment(rawData, cargo, payment);
+    const currency = resolveCreditCurrency(rawData, scope, isPayment);
     const summaryKey = `${scope}|${currency}`;
     const summary = this.ensureSummary(summaryMap, summaryKey, scope, currency);
-    const movementMonth = this.resolveMovementMonth(rawData, transaction);
+    const movementMonth = resolveMovementMonth(rawData, transaction);
 
     this.updateSummaryMetadata(summary, rawData);
     this.updateSummaryAmounts(
@@ -407,19 +617,14 @@ export class TransactionsService {
       isPayment,
     );
 
-    this.addInstallmentProjection(
-      projectionMap,
-      rawData,
-      transaction,
-      {
-        scope,
-        currency,
-        statementType,
-        currentMonth,
-        cargo,
-        isPayment,
-      },
-    );
+    this.addInstallmentProjection(projectionMap, rawData, transaction, {
+      scope,
+      currency,
+      statementType,
+      currentMonth,
+      cargo,
+      isPayment,
+    });
   }
 
   async findOne(id: number): Promise<Transaction> {
@@ -452,13 +657,14 @@ export class TransactionsService {
     transaction: Transaction,
     dto: UpdateTransactionDto,
   ): Promise<void> {
-
     if (dto.usuarioId) {
       const user = await this.usersRepository.findOne({
         where: { id: dto.usuarioId },
       });
       if (!user) {
-        throw new NotFoundException(`Usuario con id ${dto.usuarioId} no existe.`);
+        throw new NotFoundException(
+          `Usuario con id ${dto.usuarioId} no existe.`,
+        );
       }
       transaction.usuario = user;
     }
@@ -515,6 +721,10 @@ export class TransactionsService {
     if (dto.rawData !== undefined) {
       transaction.rawData = dto.rawData;
     }
+
+    if (dto.comentarios !== undefined) {
+      transaction.comentarios = dto.comentarios;
+    }
   }
 
   async remove(id: number): Promise<{ deleted: boolean }> {
@@ -527,9 +737,9 @@ export class TransactionsService {
     summary: CreditCardScopeSummary,
     rawData: Record<string, unknown>,
   ): void {
-    const billingDateText = this.toStringValue(rawData.fechaFacturacion);
-    const payUntilText = this.toStringValue(rawData.fechaVencimientoPago);
-    const minimumPayment = this.toPositiveNumber(rawData.pagoMinimoResumen);
+    const billingDateText = toStringValue(rawData.fechaFacturacion);
+    const payUntilText = toStringValue(rawData.fechaVencimientoPago);
+    const minimumPayment = toPositiveNumber(rawData.pagoMinimoResumen);
 
     if (billingDateText && !summary.billingDate) {
       summary.billingDate = billingDateText;
@@ -542,18 +752,6 @@ export class TransactionsService {
     if (minimumPayment > 0 && summary.minimumPayment === 0) {
       summary.minimumPayment = minimumPayment;
     }
-  }
-
-  private resolveMovementMonth(
-    rawData: Record<string, unknown>,
-    transaction: Transaction,
-  ): string {
-    const dateSource =
-      this.toStringValue(rawData.fechaFacturacion) ||
-      this.toStringValue(rawData.fechaCompra) ||
-      transaction.fecha.toISOString();
-
-    return this.toMonthKeyUtc(this.parseDateFlex(dateSource));
   }
 
   private updateSummaryAmounts(
@@ -603,204 +801,6 @@ export class TransactionsService {
     });
   }
 
-  private toRawDataRecord(
-    rawData: Record<string, unknown> | null | undefined,
-  ): Record<string, unknown> {
-    return rawData || {};
-  }
-
-  private toStringValue(value: unknown): string {
-    return typeof value === 'string' ? value.trim() : '';
-  }
-
-  private toPositiveNumber(value: unknown): number {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return Math.abs(value);
-    }
-
-    if (typeof value === 'string') {
-      const normalized = value
-        .replaceAll(/[^0-9,.-]/g, '')
-        .replaceAll('.', '')
-        .replaceAll(',', '.');
-      const parsed = Number(normalized);
-      if (Number.isFinite(parsed)) {
-        return Math.abs(parsed);
-      }
-    }
-
-    return 0;
-  }
-
-  private parseDateFlex(value: string): Date {
-    const trimmed = value.trim();
-
-    return (
-      this.parseLatinDateTime(trimmed) ||
-      this.parseIsoLikeDate(trimmed) ||
-      new Date('1970-01-01T00:00:00.000Z')
-    );
-  }
-
-  private parseLatinDateTime(value: string): Date | null {
-    const latinSplitMatch =
-      /^(\d{2})\/(\d{2})\/(\d{4})(?:[ T](.+))?$/i.exec(value);
-    if (!latinSplitMatch) {
-      return null;
-    }
-
-    const [, day, month, year, rawTimePart] = latinSplitMatch;
-    const { hour, minute, second } = this.parseTimePart(rawTimePart);
-
-    return new Date(
-      `${year}-${month}-${day}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}-03:00`,
-    );
-  }
-
-  private parseIsoLikeDate(value: string): Date | null {
-    const normalizedIsoLike = value
-      .replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})/, '$1T$2')
-      .replace(/([+-]\d{2})$/, '$1:00');
-
-    const direct = new Date(normalizedIsoLike);
-    if (Number.isNaN(direct.getTime())) {
-      return null;
-    }
-
-    return direct;
-  }
-
-  private parseTimePart(rawTimePart?: string): {
-    hour: number;
-    minute: number;
-    second: number;
-  } {
-    if (!rawTimePart) {
-      return { hour: 0, minute: 0, second: 0 };
-    }
-
-    const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(
-      rawTimePart.trim(),
-    );
-    if (!timeMatch) {
-      return { hour: 0, minute: 0, second: 0 };
-    }
-
-    const [, hourText, minuteText, secondText, meridiem] = timeMatch;
-    return {
-      hour: this.parseHourWithMeridiem(Number(hourText ?? '0'), meridiem),
-      minute: Number(minuteText ?? '0'),
-      second: Number(secondText ?? '0'),
-    };
-  }
-
-  private parseHourWithMeridiem(hour: number, meridiem?: string): number {
-    if (!meridiem) {
-      return hour;
-    }
-
-    const isPm = meridiem.toLowerCase() === 'pm';
-    if (isPm && hour < 12) {
-      return hour + 12;
-    }
-
-    if (!isPm && hour === 12) {
-      return 0;
-    }
-
-    return hour;
-  }
-
-  private toMonthKeyUtc(date: Date): string {
-    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
-  }
-
-  private addMonthsUtc(date: Date, offset: number): Date {
-    return new Date(
-      Date.UTC(
-        date.getUTCFullYear(),
-        date.getUTCMonth() + offset,
-        1,
-      ),
-    );
-  }
-
-  private resolveCreditScope(scopeValue: unknown): CreditCardScope {
-    return scopeValue === 'internacional' ? 'internacional' : 'nacional';
-  }
-
-  private resolveCreditCurrency(
-    rawData: Record<string, unknown>,
-    scope: CreditCardScope,
-    isPayment: boolean,
-  ): CreditCardCurrency {
-    const primary = this.toStringValue(rawData.currency).toUpperCase();
-    const byFlow = this.toStringValue(
-      isPayment ? rawData.pagoCurrency : rawData.cargoCurrency,
-    ).toUpperCase();
-
-    if (primary === 'USD' || byFlow === 'USD') {
-      return 'USD';
-    }
-
-    if (primary === 'CLP' || byFlow === 'CLP') {
-      return 'CLP';
-    }
-
-    return scope === 'internacional' ? 'USD' : 'CLP';
-  }
-
-  private resolveCargoAmount(
-    rawData: Record<string, unknown>,
-    transaction: Transaction,
-  ): number {
-    const cargo = this.toPositiveNumber(rawData.montoCargo ?? rawData.cargo);
-    if (cargo > 0) {
-      return cargo;
-    }
-
-    return transaction.tipoOperacion === OperationType.GASTO
-      ? Number(transaction.monto)
-      : 0;
-  }
-
-  private resolvePaymentAmount(
-    rawData: Record<string, unknown>,
-    transaction: Transaction,
-  ): number {
-    const payment = this.toPositiveNumber(rawData.montoPago ?? rawData.pago);
-    if (payment > 0) {
-      return payment;
-    }
-
-    return transaction.tipoOperacion === OperationType.INGRESO
-      ? Number(transaction.monto)
-      : 0;
-  }
-
-  private resolveIsPayment(
-    rawData: Record<string, unknown>,
-    cargo: number,
-    payment: number,
-  ): boolean {
-    if (rawData.isPayment === true || rawData.movementKind === 'payment') {
-      return true;
-    }
-
-    const movementType = this.toStringValue(rawData.tipoMovimiento).toLowerCase();
-    const description = this.toStringValue(rawData.descripcion).toLowerCase();
-
-    if (movementType.includes('pago')) {
-      return true;
-    }
-
-    if (payment > 0 && cargo <= 0) {
-      return true;
-    }
-
-    return description.startsWith('pago ') && payment > 0;
-  }
-
   private ensureSummary(
     summaryMap: Map<string, CreditCardScopeSummary>,
     summaryKey: string,
@@ -828,63 +828,36 @@ export class TransactionsService {
     return created;
   }
 
-  private parseInstallments(
-    rawData: Record<string, unknown>,
-  ): { current: number; total: number } {
-    const current = Number(rawData.cuotaNumero || 0);
-    const total = Number(rawData.cuotaTotal || 0);
-    if (current > 0 && total > 0) {
-      return { current, total };
-    }
-
-    const cuotasText = this.toStringValue(rawData.cuotas);
-    const match = /^(\d{1,3})\s*\/\s*(\d{1,3})$/.exec(cuotasText);
-    if (!match) {
-      return { current: 0, total: 0 };
-    }
-
-    return {
-      current: Number(match[1]),
-      total: Number(match[2]),
-    };
-  }
-
   private addInstallmentProjection(
     projectionMap: Map<string, CreditCardProjectionItem>,
     rawData: Record<string, unknown>,
     transaction: Transaction,
     context: CreditCardProjectionContext,
   ): void {
-    const {
-      scope,
-      currency,
-      statementType,
-      currentMonth,
-      cargo,
-      isPayment,
-    } = context;
+    const { scope, currency, statementType, currentMonth, cargo, isPayment } =
+      context;
 
     if (isPayment || cargo <= 0) {
       return;
     }
 
-    const installments = this.parseInstallments(rawData);
+    const installments = parseInstallments(rawData);
     const remainingInstallments = installments.total - installments.current;
     if (remainingInstallments <= 0) {
       return;
     }
 
     const valuePerInstallment =
-      this.toPositiveNumber(rawData.valorCuota) ||
+      toPositiveNumber(rawData.valorCuota) ||
       (installments.total > 0 ? cargo / installments.total : cargo);
 
     if (valuePerInstallment <= 0) {
       return;
     }
 
-    const baseDate = this.parseDateFlex(
-      this.toStringValue(rawData.fechaFacturacion) ||
-        this.toStringValue(rawData.fechaCompra) ||
+    const baseDate = parseDateFlex(
+      toStringValue(rawData.fechaFacturacion) ||
+        toStringValue(rawData.fechaCompra) ||
         transaction.fecha.toISOString(),
     );
 
@@ -894,8 +867,14 @@ export class TransactionsService {
       ? remainingInstallments + 1
       : remainingInstallments;
 
-    for (let offset = startOffset; offset < startOffset + installmentsToProject; offset += 1) {
-      const targetMonth = this.toMonthKeyUtc(this.addMonthsUtc(baseDate, offset));
+    for (
+      let offset = startOffset;
+      offset < startOffset + installmentsToProject;
+      offset += 1
+    ) {
+      const targetMonth = toMonthKeyUtc(
+        addMonthsUtc(baseDate, offset),
+      );
 
       // Keep only current/future projection buckets.
       if (targetMonth < currentMonth) {

@@ -18,7 +18,9 @@ export class CategoriesService {
 
   async create(dto: CreateCategoryDto): Promise<Category> {
     if (!dto.nombre) {
-      throw new BadRequestException('El nombre de la categoría es obligatorio.');
+      throw new BadRequestException(
+        'El nombre de la categoría es obligatorio.',
+      );
     }
 
     const category = this.categoriesRepository.create({

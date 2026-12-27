@@ -21,8 +21,9 @@ export class MovimientoUsoLibre {
   @Column({ type: 'varchar', length: 7 })
   mes: string;
 
-  @Column({ type: 'int' })
-  personaIndex: number;
+  /** null = gasto de la bolsa semanal "Casa". */
+  @Column({ type: 'int', nullable: true })
+  personaIndex: number | null;
 
   @Column({ type: 'varchar', length: 255 })
   descripcion: string;
@@ -33,8 +34,9 @@ export class MovimientoUsoLibre {
   @Column({ type: 'enum', enum: OperationType, default: OperationType.GASTO })
   tipoOperacion: OperationType;
 
+  /** YYYY-MM-DD. Un `Date` acá se guarda con el día anterior en hora de Chile. */
   @Column({ type: 'date' })
-  fecha: Date;
+  fecha: string;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

@@ -1,78 +1,40 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, LessThan, Repository } from 'typeorm';
 import { CuentaHogar, EstadoCuenta } from './entities/cuenta-hogar.entity';
 import { HogarMesConfig } from './entities/hogar-mes-config.entity';
 import { ReservaRetiroHogar } from './entities/reserva-retiro-hogar.entity';
 import { MovimientoUsoLibre } from './entities/movimiento-uso-libre.entity';
 import { Transaction } from 'src/transactions/entities/transaction.entity';
 import { Reserva } from 'src/mercado-pago/entities/reserva.entity';
-import { TransactionsService } from 'src/transactions/transactions.service';
+import { CiclosFacturacionService } from 'src/ciclos-facturacion/ciclos-facturacion.service';
+import { CreditCardProjectionService } from 'src/transactions/credit-card/credit-card-projection.service';
+import {
+  addMonthsToKey,
+  isMonthKey,
+  monthKeyDiff,
+  toMonthKeyUtc,
+} from 'src/transactions/credit-card/credit-card.utils';
+import {
+  calcularSemanas,
+  calcularUsoLibre,
+  gastoNeto,
+  OrigenTarjeta,
+  redondear,
+} from './hogar.calculos';
 import { OperationType } from 'src/common/enums/operation-type.enum';
 import { DataSourceType } from 'src/common/enums/data-source-type.enum';
+import { HogarResumen, MovimientoHogar, PersonaUsoLibre } from './hogar.types';
 import { CreateCuentaDto } from './dto/create-cuenta.dto';
 import { UpdateCuentaDto } from './dto/update-cuenta.dto';
 import { UpsertConfigDto } from './dto/upsert-config.dto';
 import { CreateRetiroDto } from './dto/create-retiro.dto';
 import { CreateMovimientoUsoLibreDto } from './dto/create-movimiento-uso-libre.dto';
-
-export interface PersonaUsoLibre {
-  index: number;
-  nombre: string;
-  presupuesto: number;
-  movimientos: Array<{
-    id: number;
-    descripcion: string;
-    monto: number;
-    tipoOperacion: OperationType;
-    fecha: string;
-  }>;
-  totalGastado: number;
-  disponible: number;
-}
-
-export interface HogarResumen {
-  mes: string;
-  presupuesto: {
-    sueldo: number;
-    abonoKim: number;
-    total: number;
-  };
-  config: {
-    ahorroPorcentaje: number;
-    personasCount: number;
-    personasNombres: string[];
-    gastosSemanalesMonto: number | null;
-    gastosSemanalesSemanas: number | null;
-  };
-  montoTarjeta: number;
-  cuentas: Array<{
-    id: number;
-    nombre: string;
-    monto: number;
-    fechaVencimiento: string | null;
-    estado: EstadoCuenta;
-    orden: number;
-  }>;
-  totalCuentas: number;
-  retiros: Array<{
-    id: number;
-    reservaId: number;
-    reservaNombre: string;
-    montoRetiro: number;
-    descripcion: string | null;
-  }>;
-  totalReservas: number;
-  ahorro: number;
-  totalGastosSemanales: number;
-  usoLibreTotal: number;
-  usoLibrePorPersona: number;
-  personas: PersonaUsoLibre[];
-}
 
 @Injectable()
 export class HogarService {
@@ -89,14 +51,9 @@ export class HogarService {
     private transactionsRepo: Repository<Transaction>,
     @InjectRepository(Reserva)
     private reservasRepo: Repository<Reserva>,
-    private transactionsService: TransactionsService,
+    private ciclosFacturacionService: CiclosFacturacionService,
+    private projectionService: CreditCardProjectionService,
   ) {}
-
-  private prevMes(mes: string): string {
-    const [year, month] = mes.split('-').map(Number);
-    const d = new Date(year, month - 2, 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  }
 
   private mesDateRange(mes: string): { start: Date; end: Date } {
     const [year, month] = mes.split('-').map(Number);
@@ -110,7 +67,7 @@ export class HogarService {
     usuarioId: number,
     mes: string,
   ): Promise<{ sueldo: number; abonoKim: number; total: number }> {
-    const pm = this.prevMes(mes);
+    const pm = addMonthsToKey(mes, -1);
     const { start, end } = this.mesDateRange(pm);
 
     const transactions = await this.transactionsRepo
@@ -144,16 +101,102 @@ export class HogarService {
     };
   }
 
-  private async calcMontoTarjeta(usuarioId: number): Promise<number> {
-    const overview =
-      await this.transactionsService.getCreditCardOverviewByUser(usuarioId);
-    const total = overview.summaries.reduce((sum, s) => {
-      if (s.currency === 'CLP') {
-        return sum + s.billedCurrentMonth;
+  /**
+   * En el mes M se paga lo facturado en M-1. Manda el PDF; después el monto
+   * manual, lo que trajo el crawler y, si aún no se factura, la proyección.
+   */
+  private async calcTarjetaNacional(
+    usuarioId: number,
+    mes: string,
+    tarjetaManual: number | null,
+  ): Promise<{ monto: number; origen: OrigenTarjeta }> {
+    const mesFacturado = addMonthsToKey(mes, -1);
+    const facturado = await this.ciclosFacturacionService.getMontoFacturado(
+      usuarioId,
+      mesFacturado,
+    );
+
+    if (facturado?.origen === 'pdf') return facturado;
+    if (tarjetaManual !== null) {
+      return { monto: tarjetaManual, origen: 'manual' };
+    }
+    if (facturado) return facturado;
+
+    const offset = monthKeyDiff(toMonthKeyUtc(new Date()), mesFacturado);
+    if (offset >= 0) {
+      const proyeccion = await this.projectionService.getProjectionForUser(
+        usuarioId,
+        offset + 1,
+      );
+      const bucket = proyeccion.months.find((m) => m.month === mesFacturado);
+      if (bucket) {
+        return { monto: bucket.totalCLPConvertido, origen: 'proyeccion' };
       }
-      return sum;
-    }, 0);
-    return Number(total.toFixed(2));
+    }
+
+    return { monto: 0, origen: 'sin_datos' };
+  }
+
+  /** Cuentas del mes; si no tiene, las del último mes anterior que sí. */
+  private async resolverCuentas(
+    usuarioId: number,
+    mes: string,
+  ): Promise<{ cuentas: CuentaHogar[]; heredadas: boolean }> {
+    const buscar = (filtro: string | null) =>
+      this.cuentasRepo.find({
+        where: { usuario: { id: usuarioId }, mes: filtro ?? IsNull() },
+        order: { orden: 'ASC', id: 'ASC' },
+      });
+
+    const propias = await buscar(mes);
+    if (propias.length > 0) return { cuentas: propias, heredadas: false };
+
+    const anterior = await this.cuentasRepo.findOne({
+      where: { usuario: { id: usuarioId }, mes: LessThan(mes) },
+      order: { mes: 'DESC' },
+    });
+    const cuentas = await buscar(anterior?.mes ?? null);
+    return { cuentas, heredadas: cuentas.length > 0 };
+  }
+
+  async copiarCuentas(usuarioId: number, mes: string): Promise<CuentaHogar[]> {
+    this.assertMes(mes);
+    const { cuentas, heredadas } = await this.resolverCuentas(usuarioId, mes);
+    if (!heredadas) return cuentas;
+
+    return this.cuentasRepo.save(
+      cuentas.map((c) =>
+        this.cuentasRepo.create({
+          usuario: { id: usuarioId } as any,
+          mes,
+          nombre: c.nombre,
+          monto: c.monto,
+          fechaVencimiento: null,
+          estado: EstadoCuenta.PENDIENTE,
+          orden: c.orden,
+        }),
+      ),
+    );
+  }
+
+  private assertMes(mes: unknown): void {
+    if (!isMonthKey(mes)) {
+      throw new BadRequestException('mes debe tener formato YYYY-MM.');
+    }
+  }
+
+  private assertMonto(monto: unknown, campo: string): number {
+    if (typeof monto !== 'number' || !Number.isFinite(monto)) {
+      throw new BadRequestException(`${campo} debe ser un número.`);
+    }
+    return monto;
+  }
+
+  private assertFecha(fecha: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+      throw new BadRequestException('fecha debe tener formato YYYY-MM-DD.');
+    }
+    return fecha;
   }
 
   private async getOrCreateConfig(
@@ -164,14 +207,24 @@ export class HogarService {
       where: { usuario: { id: usuarioId }, mes },
     });
     if (!config) {
+      // Un mes nuevo parte con la estructura del anterior; los montos propios
+      // de cada mes (ingresos y tarjeta) no se arrastran.
+      const anterior = await this.configRepo.findOne({
+        where: { usuario: { id: usuarioId }, mes: LessThan(mes) },
+        order: { mes: 'DESC' },
+      });
       config = this.configRepo.create({
         usuario: { id: usuarioId } as any,
         mes,
-        ahorroPorcentaje: '10',
-        personasCount: 1,
-        personasNombres: ['Persona 1'],
-        gastosSemanalesMonto: null,
-        gastosSemanalesSemanas: null,
+        ahorroPorcentaje: anterior?.ahorroPorcentaje ?? '10',
+        personasCount: anterior?.personasCount ?? 1,
+        personasNombres: anterior?.personasNombres ?? ['Persona 1'],
+        gastosSemanalesMonto: anterior?.gastosSemanalesMonto ?? null,
+        gastosSemanalesSemanas: anterior?.gastosSemanalesSemanas ?? null,
+        ingresoManual: null,
+        otrosIngresos: [],
+        tarjetaManual: null,
+        tarjetaInternacional: null,
       });
       await this.configRepo.save(config);
     }
@@ -179,22 +232,36 @@ export class HogarService {
   }
 
   async getResumenHogar(usuarioId: number, mes: string): Promise<HogarResumen> {
-    const [presupuesto, config, montoTarjeta, cuentas, retiros] =
+    this.assertMes(mes);
+    const config = await this.getOrCreateConfig(usuarioId, mes);
+    const ingresoManual = this.toNumero(config.ingresoManual);
+    const tarjetaManual = this.toNumero(config.tarjetaManual);
+    const tarjetaInternacional = this.toNumero(config.tarjetaInternacional);
+    const otrosIngresos = config.otrosIngresos ?? [];
+
+    const [detectado, nacional, { cuentas, heredadas }, retiros] =
       await Promise.all([
-        this.calcPresupuesto(usuarioId, mes),
-        this.getOrCreateConfig(usuarioId, mes),
-        this.calcMontoTarjeta(usuarioId),
-        this.cuentasRepo.find({
-          where: { usuario: { id: usuarioId } },
-          order: { orden: 'ASC', id: 'ASC' },
-        }),
+        ingresoManual === null
+          ? this.calcPresupuesto(usuarioId, mes)
+          : { sueldo: ingresoManual, abonoKim: 0, total: ingresoManual },
+        this.calcTarjetaNacional(usuarioId, mes, tarjetaManual),
+        this.resolverCuentas(usuarioId, mes),
         this.retirosRepo.find({
           where: { usuario: { id: usuarioId }, mes },
         }),
       ]);
 
+    const presupuesto = {
+      ...detectado,
+      otrosIngresos,
+      total: redondear(
+        otrosIngresos.reduce((total, o) => total + o.monto, detectado.total),
+      ),
+    };
+    const montoTarjeta = redondear(
+      nacional.monto + (tarjetaInternacional ?? 0),
+    );
     const ahorroPct = Number(config.ahorroPorcentaje);
-    const ahorro = Number(((presupuesto.total * ahorroPct) / 100).toFixed(2));
 
     const gastosSemanalesMonto = config.gastosSemanalesMonto
       ? Number(config.gastosSemanalesMonto)
@@ -212,16 +279,14 @@ export class HogarService {
       retiros.reduce((s, r) => s + Number(r.montoRetiro), 0).toFixed(2),
     );
 
-    const usoLibreTotal = Number(
-      (
-        presupuesto.total -
-        ahorro -
-        montoTarjeta -
-        totalCuentas -
-        totalGastosSemanales -
-        totalReservas
-      ).toFixed(2),
-    );
+    const { ahorro, usoLibre: usoLibreTotal } = calcularUsoLibre({
+      presupuesto: presupuesto.total,
+      ahorroPorcentaje: ahorroPct,
+      tarjeta: montoTarjeta,
+      cuentas: totalCuentas,
+      gastosSemanales: totalGastosSemanales,
+      reservas: totalReservas,
+    });
 
     const personasCount = config.personasCount;
     const usoLibrePorPersona =
@@ -229,10 +294,17 @@ export class HogarService {
         ? Number((usoLibreTotal / personasCount).toFixed(2))
         : 0;
 
-    const movimientosAll = await this.movimientosRepo.find({
-      where: { usuario: { id: usuarioId }, mes },
-      order: { fecha: 'DESC', createdAt: 'DESC' },
+    const movimientosAll = await this.listMovimientosUsoLibre(usuarioId, mes);
+    const toMovimiento = (m: MovimientoUsoLibre): MovimientoHogar => ({
+      id: m.id,
+      descripcion: m.descripcion,
+      monto: Number(m.monto),
+      tipoOperacion: m.tipoOperacion,
+      fecha: m.fecha,
     });
+    const movimientosCasa = movimientosAll
+      .filter((m) => m.personaIndex === null)
+      .map(toMovimiento);
 
     const nombres = config.personasNombres?.length
       ? config.personasNombres
@@ -241,34 +313,18 @@ export class HogarService {
     const personas: PersonaUsoLibre[] = Array.from(
       { length: personasCount },
       (_, i) => {
-        const movs = movimientosAll.filter((m) => m.personaIndex === i);
-        const totalGastado = Number(
-          movs
-            .filter((m) => m.tipoOperacion === OperationType.GASTO)
-            .reduce((s, m) => s + Number(m.monto), 0)
-            .toFixed(2),
-        );
-        const totalIngresado = Number(
-          movs
-            .filter((m) => m.tipoOperacion === OperationType.INGRESO)
-            .reduce((s, m) => s + Number(m.monto), 0)
-            .toFixed(2),
-        );
+        const movimientos = movimientosAll
+          .filter((m) => m.personaIndex === i)
+          .map(toMovimiento);
         return {
           index: i,
           nombre: nombres[i] ?? `Persona ${i + 1}`,
           presupuesto: usoLibrePorPersona,
-          movimientos: movs.map((m) => ({
-            id: m.id,
-            descripcion: m.descripcion,
-            monto: Number(m.monto),
-            tipoOperacion: m.tipoOperacion,
-            fecha: m.fecha instanceof Date ? m.fecha.toISOString() : m.fecha,
-          })),
-          totalGastado,
-          disponible: Number(
-            (usoLibrePorPersona - totalGastado + totalIngresado).toFixed(2),
+          movimientos,
+          totalGastado: gastoNeto(
+            movimientos.filter((m) => m.tipoOperacion === OperationType.GASTO),
           ),
+          disponible: redondear(usoLibrePorPersona - gastoNeto(movimientos)),
         };
       },
     );
@@ -282,20 +338,26 @@ export class HogarService {
         personasNombres: nombres,
         gastosSemanalesMonto,
         gastosSemanalesSemanas,
+        ingresoManual,
+        otrosIngresos,
+        tarjetaManual,
+        tarjetaInternacional,
       },
       montoTarjeta,
+      tarjeta: {
+        nacional: nacional.monto,
+        internacional: tarjetaInternacional ?? 0,
+        origen: nacional.origen,
+      },
       cuentas: cuentas.map((c) => ({
         id: c.id,
         nombre: c.nombre,
         monto: Number(c.monto),
-        fechaVencimiento: c.fechaVencimiento
-          ? c.fechaVencimiento instanceof Date
-            ? c.fechaVencimiento.toISOString().split('T')[0]
-            : String(c.fechaVencimiento)
-          : null,
+        fechaVencimiento: c.fechaVencimiento,
         estado: c.estado,
         orden: c.orden,
       })),
+      cuentasHeredadas: heredadas,
       totalCuentas,
       retiros: retiros.map((r) => ({
         id: r.id,
@@ -310,7 +372,20 @@ export class HogarService {
       usoLibreTotal,
       usoLibrePorPersona,
       personas,
+      casa: {
+        semanas: calcularSemanas(
+          mes,
+          gastosSemanalesSemanas ?? 0,
+          gastosSemanalesMonto ?? 0,
+          movimientosCasa,
+        ),
+        movimientos: movimientosCasa,
+      },
     };
+  }
+
+  private toNumero(valor: string | null | undefined): number | null {
+    return valor === null || valor === undefined ? null : Number(valor);
   }
 
   async upsertConfig(
@@ -318,6 +393,7 @@ export class HogarService {
     mes: string,
     dto: UpsertConfigDto,
   ): Promise<HogarMesConfig> {
+    this.assertMes(mes);
     const config = await this.getOrCreateConfig(usuarioId, mes);
 
     if (dto.ahorroPorcentaje !== undefined)
@@ -333,6 +409,24 @@ export class HogarService {
           : null;
     if (dto.gastosSemanalesSemanas !== undefined)
       config.gastosSemanalesSemanas = dto.gastosSemanalesSemanas ?? null;
+    for (const campo of [
+      'ingresoManual',
+      'tarjetaManual',
+      'tarjetaInternacional',
+    ] as const) {
+      const valor = dto[campo];
+      if (valor !== undefined)
+        config[campo] =
+          valor === null ? null : String(this.assertMonto(valor, campo));
+    }
+    if (dto.otrosIngresos !== undefined) {
+      if (!Array.isArray(dto.otrosIngresos))
+        throw new BadRequestException('otrosIngresos debe ser una lista.');
+      config.otrosIngresos = dto.otrosIngresos.map((o) => ({
+        nombre: String(o?.nombre ?? '').slice(0, 120),
+        monto: this.assertMonto(o?.monto, 'otrosIngresos.monto'),
+      }));
+    }
 
     return this.configRepo.save(config);
   }
@@ -348,12 +442,14 @@ export class HogarService {
     usuarioId: number,
     dto: CreateCuentaDto,
   ): Promise<CuentaHogar> {
+    if (dto.mes) this.assertMes(dto.mes);
     const cuenta = this.cuentasRepo.create({
       usuario: { id: usuarioId } as any,
+      mes: dto.mes ?? null,
       nombre: dto.nombre,
       monto: String(dto.monto),
       fechaVencimiento: dto.fechaVencimiento
-        ? new Date(dto.fechaVencimiento)
+        ? this.assertFecha(dto.fechaVencimiento)
         : null,
       estado: dto.estado ?? EstadoCuenta.PENDIENTE,
       orden: dto.orden ?? 0,
@@ -377,7 +473,7 @@ export class HogarService {
     if (dto.monto !== undefined) cuenta.monto = String(dto.monto);
     if (dto.fechaVencimiento !== undefined)
       cuenta.fechaVencimiento = dto.fechaVencimiento
-        ? new Date(dto.fechaVencimiento)
+        ? this.assertFecha(dto.fechaVencimiento)
         : null;
     if (dto.estado !== undefined) cuenta.estado = dto.estado;
     if (dto.orden !== undefined) cuenta.orden = dto.orden;
@@ -438,14 +534,22 @@ export class HogarService {
     usuarioId: number,
     dto: CreateMovimientoUsoLibreDto,
   ): Promise<MovimientoUsoLibre> {
+    this.assertMes(dto.mes);
+    const fecha = dto.fecha
+      ? this.assertFecha(dto.fecha)
+      : new Date().toLocaleDateString('en-CA', {
+          timeZone: 'America/Santiago',
+        });
+    if (!fecha.startsWith(dto.mes))
+      throw new BadRequestException('fecha debe pertenecer al mes indicado.');
     const mov = this.movimientosRepo.create({
       usuario: { id: usuarioId } as any,
       mes: dto.mes,
-      personaIndex: dto.personaIndex,
+      personaIndex: dto.personaIndex ?? null,
       descripcion: dto.descripcion,
-      monto: String(dto.monto),
+      monto: String(this.assertMonto(dto.monto, 'monto')),
       tipoOperacion: dto.tipoOperacion ?? OperationType.GASTO,
-      fecha: dto.fecha ? new Date(dto.fecha) : new Date(),
+      fecha,
     });
     return this.movimientosRepo.save(mov);
   }

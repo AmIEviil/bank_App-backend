@@ -24,6 +24,10 @@ export class CuentaHogar {
   @JoinColumn({ name: 'usuario_id' })
   usuario: User;
 
+  /** Mes "YYYY-MM" al que pertenece. null = cuenta anterior al historial mensual. */
+  @Column({ type: 'varchar', length: 7, nullable: true })
+  mes: string | null;
+
   @Column({ type: 'varchar', length: 120 })
   nombre: string;
 
@@ -31,7 +35,7 @@ export class CuentaHogar {
   monto: string;
 
   @Column({ type: 'date', nullable: true })
-  fechaVencimiento: Date | null;
+  fechaVencimiento: string | null;
 
   @Column({
     type: 'enum',

@@ -8,6 +8,7 @@ import { ReservaRetiroHogar } from './entities/reserva-retiro-hogar.entity';
 import { MovimientoUsoLibre } from './entities/movimiento-uso-libre.entity';
 import { Reserva } from 'src/mercado-pago/entities/reserva.entity';
 import { TransactionsModule } from 'src/transactions/transactions.module';
+import { CiclosFacturacionModule } from 'src/ciclos-facturacion/ciclos-facturacion.module';
 import { SecurityModule } from 'src/security/security.module';
 
 @Module({
@@ -20,6 +21,7 @@ import { SecurityModule } from 'src/security/security.module';
       Reserva,
     ]),
     TransactionsModule,
+    CiclosFacturacionModule,
     SecurityModule,
   ],
   controllers: [HogarController],

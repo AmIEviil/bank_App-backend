@@ -55,7 +55,9 @@ describe('HogarController', () => {
 
   describe('getResumen', () => {
     it('should call service.getResumenHogar with user id and mes', async () => {
-      const req = { user: { sub: 1, email: 'test@test.com' } } as unknown as any;
+      const req = {
+        user: { sub: 1, email: 'test@test.com' },
+      } as unknown as any;
       const mes = '2026-04';
       const result = await controller.getResumen(req, mes);
 
@@ -64,7 +66,9 @@ describe('HogarController', () => {
     });
 
     it('should use current mes if not provided', async () => {
-      const req = { user: { sub: 1, email: 'test@test.com' } } as unknown as any;
+      const req = {
+        user: { sub: 1, email: 'test@test.com' },
+      } as unknown as any;
       await controller.getResumen(req, '');
 
       const d = new Date();
@@ -75,7 +79,9 @@ describe('HogarController', () => {
 
   describe('getResume', () => {
     it('should call getResumen', async () => {
-      const req = { user: { sub: 1, email: 'test@test.com' } } as unknown as any;
+      const req = {
+        user: { sub: 1, email: 'test@test.com' },
+      } as unknown as any;
       const mes = '2026-04';
       const spy = jest
         .spyOn(controller, 'getResumen')
@@ -88,7 +94,9 @@ describe('HogarController', () => {
 
   describe('getReservasDisponibles', () => {
     it('should call service.getReservasDisponibles with user id', async () => {
-      const req = { user: { sub: 1, email: 'test@test.com' } } as unknown as any;
+      const req = {
+        user: { sub: 1, email: 'test@test.com' },
+      } as unknown as any;
       await controller.getReservasDisponibles(req);
       expect(service.getReservasDisponibles).toHaveBeenCalledWith(1);
     });
@@ -96,7 +104,9 @@ describe('HogarController', () => {
 
   describe('listCuentas', () => {
     it('should call service.listCuentas with user id', async () => {
-      const req = { user: { sub: 1, email: 'test@test.com' } } as unknown as any;
+      const req = {
+        user: { sub: 1, email: 'test@test.com' },
+      } as unknown as any;
       await controller.listCuentas(req);
       expect(mockHogarService.listCuentas).toHaveBeenCalledWith(1);
     });
@@ -104,7 +114,9 @@ describe('HogarController', () => {
 
   describe('createCuenta', () => {
     it('should call service.createCuenta with user id and dto', async () => {
-      const req = { user: { sub: 1, email: 'test@test.com' } } as unknown as any;
+      const req = {
+        user: { sub: 1, email: 'test@test.com' },
+      } as unknown as any;
       const dto = { nombre: 'Test', monto: 100 } as unknown as any;
       await controller.createCuenta(req, dto);
       expect(mockHogarService.createCuenta).toHaveBeenCalledWith(1, dto);
@@ -113,7 +125,9 @@ describe('HogarController', () => {
 
   describe('listMovimientos', () => {
     it('should call service.listMovimientosUsoLibre with user id and mes', async () => {
-      const req = { user: { sub: 1, email: 'test@test.com' } } as unknown as any;
+      const req = {
+        user: { sub: 1, email: 'test@test.com' },
+      } as unknown as any;
       const mes = '2026-04';
       await controller.listMovimientos(req, mes);
       expect(mockHogarService.listMovimientosUsoLibre).toHaveBeenCalledWith(

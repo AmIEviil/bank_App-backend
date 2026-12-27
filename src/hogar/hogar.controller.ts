@@ -78,6 +78,12 @@ export class HogarController {
     return this.hogarService.createCuenta(resolveId(req.user), dto);
   }
 
+  /** Crea las cuentas del mes a partir de las del último mes con cuentas. */
+  @Post('cuentas/copiar')
+  copiarCuentas(@Req() req: AuthenticatedRequest, @Query('mes') mes: string) {
+    return this.hogarService.copiarCuentas(resolveId(req.user), mes);
+  }
+
   @Patch('cuentas/:id')
   updateCuenta(
     @Req() req: AuthenticatedRequest,

@@ -803,7 +803,11 @@ export class TransactionsService {
 
     recentPayments.push({
       id: transaction.id,
-      fecha: transaction.fecha.toISOString(),
+      // `fecha` se guarda con offset fijo -03:00: en invierno (-04:00) cae a las
+      // 23:00 del día anterior. El día que publicó el banco no tiene ese problema.
+      fecha:
+        toStringValue(toRawDataRecord(transaction.rawData).fechaCompra) ||
+        transaction.fecha.toISOString(),
       descripcion: transaction.nombreComercio,
       montoPago: Number(payment.toFixed(2)),
       currency,

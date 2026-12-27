@@ -112,7 +112,10 @@ function parseLatinDateTime(value: string): Date | null {
 function parseIsoLikeDate(value: string): Date | null {
   const normalizedIsoLike = value
     .replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})/, '$1T$2')
-    .replace(/([+-]\d{2})$/, '$1:00');
+    // Expande el offset corto ("…10:00:00-03" → "…10:00:00-03:00"). Exige que
+    // venga después de una hora: si no, un "2026-08-21" a secas se convertía en
+    // "2026-08-21:00" (fecha inválida) y caía al epoch.
+    .replace(/(\d{2}:\d{2}(?::\d{2})?)([+-]\d{2})$/, '$1$2:00');
 
   const direct = new Date(normalizedIsoLike);
   if (Number.isNaN(direct.getTime())) {

@@ -18,6 +18,8 @@ import {
   JwtAuthGuard,
   type JwtUserPayload,
 } from 'src/security/guards/jwt-auth.guard';
+import { CreditCardConciliacionService } from './credit-card/credit-card-conciliacion.service';
+import type { ProjectionHorizonInput } from './credit-card/credit-card-projection.service';
 
 interface AuthenticatedRequest {
   user: JwtUserPayload & { id?: number };
@@ -26,7 +28,10 @@ interface AuthenticatedRequest {
 @Controller('transactions')
 @UseGuards(JwtAuthGuard)
 export class TransactionsController {
-  constructor(private readonly transactionsService: TransactionsService) {}
+  constructor(
+    private readonly transactionsService: TransactionsService,
+    private readonly conciliacionService: CreditCardConciliacionService,
+  ) {}
 
   @Post('bulk-categorize-ai')
   bulkCategorizeWithAi() {
@@ -78,8 +83,43 @@ export class TransactionsController {
   ) {
     return this.transactionsService.getCreditCardProjectionByAuthUser(
       request.user,
-      months ? Number(months) : undefined,
+      this.parseProjectionHorizon(months),
     );
+  }
+
+  @Get('me/credit-card/conciliacion')
+  getCreditCardConciliacionForCurrentUser(
+    @Req() request: AuthenticatedRequest,
+    @Query('mes') mes?: string,
+  ) {
+    return this.conciliacionService.getConciliacion(
+      request.user.id ?? request.user.sub,
+      mes,
+    );
+  }
+
+  @Get('me/credit-card/projection/accuracy')
+  getCreditCardProjectionAccuracyForCurrentUser(
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.transactionsService.getCreditCardProjectionAccuracyByAuthUser(
+      request.user,
+    );
+  }
+
+  /** `?months=auto` = horizonte hasta liquidar el último compromiso. */
+  private parseProjectionHorizon(
+    months?: string,
+  ): ProjectionHorizonInput | undefined {
+    if (!months) {
+      return undefined;
+    }
+    if (months.toLowerCase() === 'auto') {
+      return 'auto';
+    }
+
+    const parsed = Number(months);
+    return Number.isFinite(parsed) ? parsed : undefined;
   }
 
   @Get('uncategorized')

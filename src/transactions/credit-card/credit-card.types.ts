@@ -58,16 +58,41 @@ export type ProjectionMovementKind = 'CUOTA' | 'RECURRENTE' | 'AJUSTE';
  */
 export interface ProjectionMovement {
   id: string;
+  /**
+   * Identidad estable del compromiso a lo largo de todos los meses.
+   * `id` cambia mes a mes (lleva el offset); `planKey` no. Es lo que permite
+   * al front agrupar los movimientos en filas de gantt.
+   */
+  planKey: string;
   descripcion: string;
   amount: number;
   currency: CreditCardCurrency;
   scope: CreditCardScope;
   cuotaLabel: string;
+  /** Número de cuota ya resuelto: evita que el front parsee `cuotaLabel`. */
+  cuotaNumero: number;
+  cuotaTotal: number;
+  /** Última cuota del compromiso: desde el mes siguiente deja de cobrarse. */
+  esUltima: boolean;
+  /**
+   * true cuando el banco no informó `valorCuota` y se estimó como
+   * `round(monto / cuotas)`. El reparto real del banco no sigue una regla
+   * fija, así que el valor puede desviarse algunos pesos.
+   */
+  valorCuotaEstimado: boolean;
   origen: ProjectionOrigin;
   tipo: ProjectionMovementKind;
   /** true cuando el cargo manual ya viene del crawler; no suma al total. */
   duplicado: boolean;
   notas: string;
+}
+
+/** Compromiso que se liquida en el mes: desde el siguiente deja de cobrarse. */
+export interface ProjectionClosingItem {
+  planKey: string;
+  descripcion: string;
+  amount: number;
+  currency: CreditCardCurrency;
 }
 
 export interface ProjectionMonth {
@@ -79,6 +104,10 @@ export interface ProjectionMonth {
   totalCuotasCLP: number;
   totalRecurrentesCLP: number;
   totalAjustesCLP: number;
+  /** Compromisos cuya última cuota cae en este mes. Excluye AJUSTE. */
+  closing: ProjectionClosingItem[];
+  /** Suma de `closing`: cuánto baja la facturación desde el mes siguiente. */
+  aliviosProximoMes: number;
   movements: ProjectionMovement[];
 }
 
@@ -93,7 +122,17 @@ export interface ProjectionTipoCambio {
 
 export interface CreditCardProjectionResponse {
   currentMonth: string;
+  /**
+   * Primer mes con cuotas proyectadas. El mes actual queda vacío porque su
+   * ciclo ya se facturó; el front rotula sobre este y no sobre `currentMonth`.
+   */
+  firstProjectedMonth: string;
   horizon: number;
+  /**
+   * Mediana del gasto corriente (compras 01/01) de los últimos ciclos
+   * cerrados. 0 cuando hay menos de 3 ciclos con historia.
+   */
+  estimatedRecurringSpend: number;
   months: ProjectionMonth[];
   tipoCambio: ProjectionTipoCambio;
   totals: {

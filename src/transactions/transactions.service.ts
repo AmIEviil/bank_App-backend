@@ -20,6 +20,9 @@ import {
   CreditCardProjectionService,
   DEFAULT_PROJECTION_HORIZON,
 } from './credit-card/credit-card-projection.service';
+import type { ProjectionHorizonInput } from './credit-card/credit-card-projection.service';
+import { CiclosFacturacionService } from 'src/ciclos-facturacion/ciclos-facturacion.service';
+import type { CicloAccuracyResponse } from 'src/ciclos-facturacion/ciclos-facturacion.service';
 import type {
   CreditCardCurrency,
   CreditCardOverview,
@@ -31,7 +34,7 @@ import type {
   CreditCardScopeSummary,
 } from './credit-card/credit-card.types';
 import {
-  addMonthsUtc,
+  addMonthsToKey,
   parseDateFlex,
   parseInstallments,
   resolveCargoAmount,
@@ -73,17 +76,25 @@ export class TransactionsService {
     private readonly categoriesRepository: Repository<Category>,
     private readonly aiService: AiService,
     private readonly projectionService: CreditCardProjectionService,
+    private readonly ciclosFacturacionService: CiclosFacturacionService,
   ) {}
 
   async getCreditCardProjectionByAuthUser(
     authUser: JwtUserPayload & { id?: number },
-    months?: number,
+    months?: ProjectionHorizonInput,
   ): Promise<CreditCardProjectionResponse> {
     const usuarioId = await this.resolveUserIdFromAuth(authUser);
     return this.projectionService.getProjectionForUser(
       usuarioId,
       months ?? DEFAULT_PROJECTION_HORIZON,
     );
+  }
+
+  async getCreditCardProjectionAccuracyByAuthUser(
+    authUser: JwtUserPayload & { id?: number },
+  ): Promise<CicloAccuracyResponse> {
+    const usuarioId = await this.resolveUserIdFromAuth(authUser);
+    return this.ciclosFacturacionService.getAccuracyForUser(usuarioId);
   }
 
   async categorizeWithAi(id: number): Promise<Transaction> {
@@ -862,19 +873,19 @@ export class TransactionsService {
     );
 
     const isNoFacturado = statementType === 'no_facturados';
-    const startOffset = isNoFacturado ? 0 : 1;
-    const installmentsToProject = isNoFacturado
-      ? remainingInstallments + 1
-      : remainingInstallments;
 
-    for (
-      let offset = startOffset;
-      offset < startOffset + installmentsToProject;
-      offset += 1
-    ) {
-      const targetMonth = toMonthKeyUtc(
-        addMonthsUtc(baseDate, offset),
-      );
+    // `no_facturados` = compra posterior al corte: su primera cuota entra en el
+    // PRÓXIMO ciclo, no en el mes del corte. Anclar en `baseDate` con un
+    // `remainingInstallments + 1` cobraba una cuota extra en el mes actual.
+    // Misma regla que `collectCrawlerMovements` en
+    // credit-card-projection.builders.ts.
+    const anchorMonth = isNoFacturado
+      ? addMonthsToKey(currentMonth, 1)
+      : toMonthKeyUtc(baseDate);
+    const startOffset = isNoFacturado ? 0 : 1;
+
+    for (let index = 0; index < remainingInstallments; index += 1) {
+      const targetMonth = addMonthsToKey(anchorMonth, startOffset + index);
 
       // Keep only current/future projection buckets.
       if (targetMonth < currentMonth) {

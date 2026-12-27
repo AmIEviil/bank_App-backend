@@ -19,6 +19,7 @@ import { HogarModule } from './hogar/hogar.module';
 import { CargosProgramadosModule } from './cargos-programados/cargos-programados.module';
 import { IndicadoresModule } from './indicadores/indicadores.module';
 import { CiclosFacturacionModule } from './ciclos-facturacion/ciclos-facturacion.module';
+import { EstadosCuentaModule } from './estados-cuenta/estados-cuenta.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { CiclosFacturacionModule } from './ciclos-facturacion/ciclos-facturacion
     CargosProgramadosModule,
     IndicadoresModule,
     CiclosFacturacionModule,
+    EstadosCuentaModule,
   ],
   controllers: [AppController],
   providers: [AppService],

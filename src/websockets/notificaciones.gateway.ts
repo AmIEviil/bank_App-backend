@@ -32,4 +32,9 @@ export class NotificacionesGateway {
       stats,
     });
   }
+
+  /** Ver CONTRATO.md §5 — emitido al terminar (u ok o fallar) un import de PDF. */
+  notificarEstadoCuentaProcesado(userId: number, resumen: unknown) {
+    this.server.emit(`estado-cuenta-procesado-${userId}`, resumen);
+  }
 }

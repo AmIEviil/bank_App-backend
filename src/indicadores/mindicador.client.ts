@@ -44,7 +44,9 @@ export class MindicadorClient {
       if (parsed) {
         valores.push(parsed);
       } else {
-        this.logger.warn(`mindicador.cl no devolvió un valor válido para "${codigo}".`);
+        this.logger.warn(
+          `mindicador.cl no devolvió un valor válido para "${codigo}".`,
+        );
       }
     }
 

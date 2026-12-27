@@ -83,7 +83,11 @@ export class IndicadoresService implements OnModuleInit {
   async sincronizar(): Promise<SyncIndicadoresResult> {
     if (this.syncRunning) {
       this.logger.warn('Sync de indicadores ya en curso. Se omite la llamada.');
-      return { sincronizados: 0, codigos: [], ejecutadoEn: new Date().toISOString() };
+      return {
+        sincronizados: 0,
+        codigos: [],
+        ejecutadoEn: new Date().toISOString(),
+      };
     }
 
     this.syncRunning = true;
@@ -123,7 +127,9 @@ export class IndicadoresService implements OnModuleInit {
       INDICADORES_SINCRONIZADOS.map((codigo) => this.getUltimo(codigo)),
     );
 
-    return valores.filter((valor): valor is IndicadorValorDto => valor !== null);
+    return valores.filter(
+      (valor): valor is IndicadorValorDto => valor !== null,
+    );
   }
 
   async getUltimo(codigo: string): Promise<IndicadorValorDto | null> {

@@ -86,7 +86,9 @@ export class CargosProgramadosService {
       cargo.mesReferencia = this.assertMonthKey(dto.mesReferencia);
     }
     if (dto.montoCuota !== undefined) {
-      cargo.montoCuota = this.assertMonto(dto.montoCuota, cargo.tipo).toFixed(2);
+      cargo.montoCuota = this.assertMonto(dto.montoCuota, cargo.tipo).toFixed(
+        2,
+      );
     }
     if (dto.cuotaActual !== undefined || dto.cantCuotas !== undefined) {
       const { cuotaActual, cantCuotas } = this.normalizeInstallments(
@@ -185,7 +187,9 @@ export class CargosProgramadosService {
   private assertMonto(monto: number, tipo: CargoProgramadoTipo): number {
     const value = Number(monto);
     if (!Number.isFinite(value) || value === 0) {
-      throw new BadRequestException('montoCuota debe ser un número distinto de 0.');
+      throw new BadRequestException(
+        'montoCuota debe ser un número distinto de 0.',
+      );
     }
 
     // AJUSTE siempre resta; el resto siempre suma.

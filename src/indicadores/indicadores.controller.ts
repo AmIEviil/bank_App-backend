@@ -46,7 +46,9 @@ export class IndicadoresController {
     }
 
     if (desdeValido && hastaValido && desdeValido > hastaValido) {
-      throw new BadRequestException('"desde" no puede ser posterior a "hasta".');
+      throw new BadRequestException(
+        '"desde" no puede ser posterior a "hasta".',
+      );
     }
 
     return this.indicadoresService.getHistorico(
@@ -75,7 +77,9 @@ export class IndicadoresController {
     }
 
     if (!DATE_ONLY.test(value)) {
-      throw new BadRequestException(`"${campo}" debe tener formato YYYY-MM-DD.`);
+      throw new BadRequestException(
+        `"${campo}" debe tener formato YYYY-MM-DD.`,
+      );
     }
 
     return value;

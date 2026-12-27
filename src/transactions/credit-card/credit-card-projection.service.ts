@@ -14,7 +14,6 @@ import { IndicadorCodigo } from 'src/indicadores/entities/indicador-economico.en
 import { CiclosFacturacionService } from 'src/ciclos-facturacion/ciclos-facturacion.service';
 import { addMonthsToKey, toMonthKeyUtc } from './credit-card.utils';
 import {
-  buildDedupKey,
   buildMonth,
   buildTotals,
   collectCrawlerMovements,
@@ -88,19 +87,12 @@ export class CreditCardProjectionService {
       }
     }
 
-    const crawlerKeys = new Set(
-      purchases.map((purchase) =>
-        buildDedupKey(purchase.descripcion, purchase.cuotaTotal),
-      ),
-    );
-
     const vinculados = findCargosVinculados(cargos, purchases);
 
     for (const cargo of cargos) {
       for (const dated of collectManualMovements(
         cargo,
         monthKeys,
-        crawlerKeys,
         vinculados,
       )) {
         buckets.get(dated.month)?.push(dated.movement);

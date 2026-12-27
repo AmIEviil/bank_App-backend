@@ -204,7 +204,7 @@ export class CreditCardConciliacionService {
   }
 
   private toRegistro(cargo: CargoProgramado, mes: string): Cobro | null {
-    const [delMes] = collectManualMovements(cargo, [mes], new Set());
+    const [delMes] = collectManualMovements(cargo, [mes]);
     if (!delMes) return null;
 
     const { amount, cuotaLabel } = delMes.movement;

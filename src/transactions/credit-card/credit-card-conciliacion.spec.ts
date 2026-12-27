@@ -10,6 +10,7 @@ import { Transaction } from '../entities/transaction.entity';
 import { ItemConciliable, vincular } from './credit-card-conciliacion';
 import { CreditCardConciliacionService } from './credit-card-conciliacion.service';
 import {
+  collectManualMovements,
   consolidatePurchases,
   findCargosVinculados,
 } from './credit-card-projection.builders';
@@ -139,7 +140,37 @@ describe('findCargosVinculados', () => {
       ],
       purchases,
     );
-    expect([...vinculados]).toEqual([1]);
+    expect([...vinculados]).toEqual([[1, [purchases[0].key]]]);
+  });
+
+  it('indica qué cobro del banco cubre el cargo anotado', () => {
+    const purchases = consolidatePurchases([
+      cobro(10, 'AVANCE EN CUOTAS TEF TASA INT. 1,59%', 74800, 2, 12),
+      cobro(11, 'NETFLIX', 9000, 2, 6),
+    ]);
+    const viaje = cargo(1, 'Avance viaje', 74800, 2, 12);
+    // Mismo nombre que el banco pero otro monto: también es duplicado.
+    const netflix = cargo(2, 'Netflix', 9500, 2, 6);
+    const libre = cargo(3, 'Otro', 5000, 1, 3);
+    const cargos = [viaje, netflix, libre];
+    const vinculados = findCargosVinculados(cargos, purchases);
+    const keyDe = (id: number) =>
+      purchases.find((purchase) => purchase.transactionId === id)?.key;
+
+    expect(
+      cargos.map((c) => {
+        const [{ movement }] = collectManualMovements(
+          c,
+          ['2026-12'],
+          vinculados,
+        );
+        return [movement.duplicado, movement.duplicadoDe];
+      }),
+    ).toEqual([
+      [true, [keyDe(10)]],
+      [true, [keyDe(11)]],
+      [false, []],
+    ]);
   });
 });
 

@@ -315,6 +315,7 @@ export function collectCrawlerMovements(
         origen: 'crawler',
         tipo: 'CUOTA',
         duplicado: false,
+        duplicadoDe: [],
         notas: purchase.comentarios,
       },
     });
@@ -331,7 +332,7 @@ function toManualMovement(
   cuotaNumero: number,
   cuotaTotal: number,
   esUltima: boolean,
-  duplicado: boolean,
+  duplicadoDe: string[],
 ): ProjectionMovement {
   return {
     id: `cargo-${cargo.id}-${offset}`,
@@ -351,32 +352,61 @@ function toManualMovement(
     valorCuotaEstimado: false,
     origen: 'manual',
     tipo: toMovementKind(cargo.tipo),
-    duplicado,
+    duplicado: duplicadoDe.length > 0,
+    duplicadoDe,
     notas: cargo.notas || '',
   };
 }
 
-/** Cargos manuales que el banco ya informa, aunque los nombre distinto. */
+/**
+ * Cargos manuales que el banco ya informa, aunque los nombre distinto.
+ * Devuelve id del cargo -> `planKey` de las compras del banco que lo cubren.
+ */
 export function findCargosVinculados(
   cargos: CargoProgramado[],
   purchases: InstallmentPurchase[],
-): Set<number> {
+): Map<number, string[]> {
   const cuotas = cargos.filter(
-    (cargo) =>
-      cargo.tipo === CargoProgramadoTipo.CUOTA &&
-      cargo.moneda !== CargoProgramadoMoneda.USD,
+    (cargo) => cargo.tipo === CargoProgramadoTipo.CUOTA,
+  );
+  const cuotasEnPesos = cuotas.filter(
+    (cargo) => cargo.moneda !== CargoProgramadoMoneda.USD,
   );
   const enPesos = purchases.filter((purchase) => purchase.currency === 'CLP');
-  return new Set(
-    vincular(cuotas.map(cargoToItem), enPesos.map(purchaseToItem)).keys(),
+  const keyPorId = new Map(
+    purchases.map((purchase) => [purchase.transactionId, purchase.key]),
   );
+  const vinculados = new Map<number, string[]>();
+  for (const [cargoId, ids] of vincular(
+    cuotasEnPesos.map(cargoToItem),
+    enPesos.map(purchaseToItem),
+  )) {
+    vinculados.set(
+      cargoId,
+      ids.flatMap((id) => keyPorId.get(id) ?? []),
+    );
+  }
+
+  // Mismo nombre y número de cuotas: es el mismo cargo aunque el monto difiera.
+  for (const cargo of cuotas) {
+    if (vinculados.has(cargo.id)) continue;
+    const dedupKey = buildDedupKey(cargo.nombre, cargo.cantCuotas);
+    const keys = purchases
+      .filter(
+        (purchase) =>
+          buildDedupKey(purchase.descripcion, purchase.cuotaTotal) === dedupKey,
+      )
+      .map((purchase) => purchase.key);
+    if (keys.length > 0) vinculados.set(cargo.id, keys);
+  }
+
+  return vinculados;
 }
 
 export function collectManualMovements(
   cargo: CargoProgramado,
   monthKeys: string[],
-  crawlerKeys: Set<string>,
-  vinculados: Set<number> = new Set(),
+  vinculados: Map<number, string[]> = new Map(),
 ): DatedMovement[] {
   const amount = Number(cargo.montoCuota);
   if (!Number.isFinite(amount) || amount === 0) {
@@ -384,10 +414,7 @@ export function collectManualMovements(
   }
 
   const isRecurrente = cargo.tipo === CargoProgramadoTipo.RECURRENTE;
-  const duplicado =
-    cargo.tipo === CargoProgramadoTipo.CUOTA &&
-    (vinculados.has(cargo.id) ||
-      crawlerKeys.has(buildDedupKey(cargo.nombre, cargo.cantCuotas)));
+  const duplicadoDe = vinculados.get(cargo.id) ?? [];
 
   const result: DatedMovement[] = [];
 
@@ -413,7 +440,7 @@ export function collectManualMovements(
           offset + 1,
           cargo.cantCuotas,
           cargo.cantCuotas > 0 && offset === cargo.cantCuotas - 1,
-          duplicado,
+          duplicadoDe,
         ),
       });
       continue;
@@ -434,7 +461,7 @@ export function collectManualMovements(
         cuotaNumero,
         cargo.cantCuotas,
         cuotaNumero === cargo.cantCuotas,
-        duplicado,
+        duplicadoDe,
       ),
     });
   }

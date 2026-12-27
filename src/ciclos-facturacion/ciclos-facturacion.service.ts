@@ -10,7 +10,6 @@ import {
 } from 'src/tarjetas/entities/tarjeta-bancaria.entity';
 import { DataSourceType } from 'src/common/enums/data-source-type.enum';
 import {
-  buildDedupKey,
   collectCrawlerMovements,
   collectManualMovements,
   consolidatePurchases,
@@ -404,19 +403,12 @@ export class CiclosFacturacionService {
       }
     }
 
-    const crawlerKeys = new Set(
-      purchases.map((purchase) =>
-        buildDedupKey(purchase.descripcion, purchase.cuotaTotal),
-      ),
-    );
-
     const vinculados = findCargosVinculados(cargos, purchases);
 
     for (const cargo of cargos) {
       for (const dated of collectManualMovements(
         cargo,
         [targetMonth],
-        crawlerKeys,
         vinculados,
       )) {
         if (!dated.movement.duplicado && dated.movement.currency === 'CLP') {

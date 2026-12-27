@@ -84,6 +84,8 @@ export interface ProjectionMovement {
   tipo: ProjectionMovementKind;
   /** true cuando el cargo manual ya viene del crawler; no suma al total. */
   duplicado: boolean;
+  /** `planKey` de los cobros del banco que cubren este cargo manual. */
+  duplicadoDe: string[];
   notas: string;
 }
 

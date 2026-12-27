@@ -17,7 +17,7 @@ export interface ItemConciliable {
 }
 
 /** El banco redondea cada cuota; las compras en una cuota calzan exactas. */
-const TOLERANCIA_CUOTA = 2;
+export const TOLERANCIA_CUOTA = 2;
 /**
  * Una compra en cuotas puede anotarse en un ciclo y partir en el siguiente. En
  * una cuota no se acepta: calzaría con otra compra del mismo monto ya facturada.

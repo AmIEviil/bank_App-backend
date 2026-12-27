@@ -12,12 +12,16 @@ import { Transaction } from '../entities/transaction.entity';
 import {
   cargoToItem,
   ItemConciliable,
+  purchaseToItem,
   vincular,
 } from './credit-card-conciliacion';
-import { collectManualMovements } from './credit-card-projection.builders';
 import {
-  addMonthsToKey,
+  collectManualMovements,
+  consolidatePurchases,
+} from './credit-card-projection.builders';
+import {
   isMonthKey,
+  monthKeyDiff,
   parseInstallments,
   resolveCargoAmount,
   resolveCreditCurrency,
@@ -50,6 +54,11 @@ export interface ConciliacionTarjeta {
   }>;
   soloBanco: CobroConciliacion[];
   soloRegistro: CobroConciliacion[];
+}
+
+interface Cobro {
+  item: ItemConciliable;
+  cobro: CobroConciliacion;
 }
 
 @Injectable()
@@ -89,7 +98,13 @@ export class CreditCardConciliacionService {
       this.ciclosFacturacionService.getMontoFacturado(usuarioId, mes),
     ]);
 
-    const banco = transactions.flatMap((t) => this.toCobro(t, mes) ?? []);
+    // Sin facturación del mes, las cuotas serían proyección y no un cobro.
+    const banco = facturado
+      ? [
+          ...this.toCuotas(transactions, mes),
+          ...transactions.flatMap((t) => this.toCompraSuelta(t, mes)),
+        ]
+      : [];
     const registros = cargos
       // Un AJUSTE es plata que devuelve un tercero: el banco nunca lo cobra.
       .filter((cargo) => cargo.tipo !== CargoProgramadoTipo.AJUSTE)
@@ -123,53 +138,72 @@ export class CreditCardConciliacionService {
     };
   }
 
-  private toCobro(
-    transaction: Transaction,
-    mes: string,
-  ): { item: ItemConciliable; cobro: CobroConciliacion } | null {
+  /**
+   * Las cuotas salen del plan de cada compra: la base guarda una sola fila por
+   * compra, así que la cuota de este mes puede estar en la fila de otro ciclo.
+   */
+  private toCuotas(transactions: Transaction[], mes: string): Cobro[] {
+    const confirmadas = transactions.filter((t) => {
+      const rawData = toRawDataRecord(t.rawData);
+      return this.estaFacturada(rawData) || rawData.origen === 'pdf';
+    });
+
+    return consolidatePurchases(confirmadas).flatMap((purchase) => {
+      const item = purchaseToItem(purchase);
+      const cuota = monthKeyDiff(item.inicio, mes) + 1;
+      if (
+        purchase.currency !== 'CLP' ||
+        purchase.cuotaTotal <= 1 ||
+        cuota < 1 ||
+        cuota > purchase.cuotaTotal
+      ) {
+        return [];
+      }
+      return [this.toCobro(item, `${cuota}/${purchase.cuotaTotal}`)];
+    });
+  }
+
+  private toCompraSuelta(transaction: Transaction, mes: string): Cobro[] {
     const rawData = toRawDataRecord(transaction.rawData);
     const scope = resolveCreditScope(rawData.scope);
     const cargo = resolveCargoAmount(rawData, transaction);
     const pago = resolvePaymentAmount(rawData, transaction);
 
     if (
-      toStringValue(rawData.statementType).toLowerCase() !== 'facturados' ||
+      parseInstallments(rawData).total > 1 ||
+      !this.estaFacturada(rawData) ||
       resolveMovementMonth(rawData, transaction) !== mes ||
       resolveCreditCurrency(rawData, scope, false) !== 'CLP' ||
       resolveIsPayment(rawData, cargo, pago) ||
       cargo <= 0
     ) {
-      return null;
+      return [];
     }
 
-    const cuotas = parseInstallments(rawData);
-    // 00/NN en un estado facturado es período de gracia: este mes no se cobra.
-    if (cuotas.total > 1 && cuotas.current === 0) return null;
-
-    const cuotaTotal = Math.max(cuotas.total, 1);
-    const cuotaActual = Math.max(cuotas.current, 1);
-    const monto = toPositiveNumber(rawData.valorCuota) || cargo;
-    return {
-      item: {
-        id: transaction.id,
-        descripcion: transaction.nombreComercio,
-        monto,
-        cuotaTotal,
-        inicio: addMonthsToKey(mes, 1 - cuotaActual),
-      },
-      cobro: {
-        id: transaction.id,
-        descripcion: transaction.nombreComercio,
-        monto,
-        cuotaLabel: `${cuotaActual}/${cuotaTotal}`,
-      },
+    const item: ItemConciliable = {
+      id: transaction.id,
+      descripcion: transaction.nombreComercio,
+      monto: toPositiveNumber(rawData.valorCuota) || cargo,
+      cuotaTotal: 1,
+      inicio: mes,
     };
+    return [this.toCobro(item, '1/1')];
   }
 
-  private toRegistro(
-    cargo: CargoProgramado,
-    mes: string,
-  ): { item: ItemConciliable; cobro: CobroConciliacion } | null {
+  /** El PDF confirma filas que el crawler guardó como `no_facturados`. */
+  private estaFacturada(rawData: Record<string, unknown>): boolean {
+    return (
+      toStringValue(rawData.statementType).toLowerCase() === 'facturados' ||
+      rawData.origen === 'crawler+pdf'
+    );
+  }
+
+  private toCobro(item: ItemConciliable, cuotaLabel: string): Cobro {
+    const { id, descripcion, monto } = item;
+    return { item, cobro: { id, descripcion, monto, cuotaLabel } };
+  }
+
+  private toRegistro(cargo: CargoProgramado, mes: string): Cobro | null {
     const [delMes] = collectManualMovements(cargo, [mes], new Set());
     if (!delMes) return null;
 

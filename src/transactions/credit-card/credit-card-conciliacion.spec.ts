@@ -108,6 +108,25 @@ describe('vincular', () => {
   });
 });
 
+describe('consolidatePurchases', () => {
+  it('une cuotas de una compra aunque el banco las redondee distinto', () => {
+    const ids = (transactions: Transaction[]) =>
+      consolidatePurchases(transactions).map((p) => p.transactionId);
+    const octubre = { fechaFacturacion: '22/10/2026' };
+
+    expect(
+      ids([
+        cobro(1, 'AGUJAS', 24966, 2, 3, octubre),
+        cobro(2, 'AGUJAS', 24968, 3, 3),
+      ]),
+    ).toEqual([2]);
+    // Dos compras distintas en la misma cuota se conservan.
+    expect(
+      ids([cobro(1, 'AGUJAS', 24966, 2, 3), cobro(2, 'AGUJAS', 24968, 2, 3)]),
+    ).toEqual([1, 2]);
+  });
+});
+
 describe('findCargosVinculados', () => {
   it('vincula cuotas de meses distintos de la misma compra, nunca ajustes', () => {
     const purchases = consolidatePurchases([
@@ -161,5 +180,26 @@ describe('CreditCardConciliacionService', () => {
     expect(resultado.soloRegistro.map((c) => c.id)).toEqual([2]);
     expect(resultado.totalRegistrado).toBe(62154);
     expect(resultado.diferencia).toBe(37846);
+  });
+
+  it('usa cuotas guardadas en otro ciclo y compras confirmadas por el PDF', async () => {
+    const resultado = await conciliar(
+      [
+        cobro(10, 'DEPORT', 26997, 1, 3, { fechaFacturacion: '22/10/2026' }),
+        cobro(11, 'BURGER UNOS', 12620, 1, 1, {
+          statementType: 'no_facturados',
+          origen: 'crawler+pdf',
+        }),
+        cobro(12, 'SIN CONFIRMAR', 49990, 1, 3, {
+          statementType: 'no_facturados',
+        }),
+        cobro(13, 'TERMINADA', 500, 3, 3, { fechaFacturacion: '22/10/2026' }),
+      ],
+      [],
+    );
+    expect(resultado.soloBanco.map((c) => [c.id, c.cuotaLabel])).toEqual([
+      [10, '2/3'],
+      [11, '1/1'],
+    ]);
   });
 });

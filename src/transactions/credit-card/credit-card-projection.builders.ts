@@ -17,6 +17,7 @@ import {
 import {
   cargoToItem,
   purchaseToItem,
+  TOLERANCIA_CUOTA,
   vincular,
 } from './credit-card-conciliacion';
 import {
@@ -232,7 +233,32 @@ export function consolidatePurchases(
     }
   }
 
-  return Array.from(grouped.values());
+  const purchases = Array.from(grouped.values());
+  return purchases.filter(
+    (purchase) => !purchases.some((otra) => esCuotaPosterior(purchase, otra)),
+  );
+}
+
+/**
+ * El banco puede redondear distinto dos cuotas de una compra ($24.966 y
+ * $24.968), y entonces no comparten `key`. Misma cuota = compras distintas.
+ */
+function esCuotaPosterior(
+  purchase: InstallmentPurchase,
+  otra: InstallmentPurchase,
+): boolean {
+  return (
+    purchase.statementType === 'facturados' &&
+    otra.statementType === 'facturados' &&
+    otra.cuotaActual > purchase.cuotaActual &&
+    otra.cuotaTotal === purchase.cuotaTotal &&
+    otra.currency === purchase.currency &&
+    otra.scope === purchase.scope &&
+    normalizeDescription(otra.descripcion) ===
+      normalizeDescription(purchase.descripcion) &&
+    Math.abs(otra.valorCuota - purchase.valorCuota) <= TOLERANCIA_CUOTA &&
+    purchaseToItem(otra).inicio === purchaseToItem(purchase).inicio
+  );
 }
 
 /**
